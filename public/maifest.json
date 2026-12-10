@@ -1,0 +1,9 @@
+{
+  "name": "TACTICA LAB | PRO COACH",
+  "short_name": "Tactica Lab",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "orientation": "portrait"
+}
