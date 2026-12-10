@@ -208,7 +208,6 @@ async function requestGeminiWithFallback(apiKey: string, preferredModel: string,
     }
 
     lastError = data?.error?.message || `Error HTTP ${res.status}`;
-    // Si está saturado o retirado, pasa automáticamente al siguiente modelo de respaldo
     const isTransientOrDeprecated =
       res.status === 503 ||
       res.status === 429 ||
@@ -228,7 +227,7 @@ async function requestGeminiWithFallback(apiKey: string, preferredModel: string,
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function App() {
-  // Configuración Motor IA (Migra automáticamente modelos antiguos a gemini-3.5-flash-lite)
+  // Configuración Motor IA
   const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
   const [aiModel, setAiModel] = useState<string>(() => {
     const saved = localStorage.getItem('tp_ai_model') || '';
@@ -281,7 +280,7 @@ export default function App() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // --------------------------------------------------------------------------
-  // 3. SCOUTING JERÁRQUICO (LIGA -> EQUIPO -> JUGADOR) + ORDEN A-Z + BUSCADOR
+  // 3. SCOUTING JERÁRQUICO + EDICIÓN DE FICHAS
   // --------------------------------------------------------------------------
   const [scoutTree, setScoutTree] = useState<ScoutFolderNode[]>(() => {
     try {
@@ -309,6 +308,7 @@ export default function App() {
   });
 
   const [scoutPanel, setScoutPanel] = useState<'NONE' | 'AI_RADAR' | 'NEW_FORM'>('NONE');
+  const [editingScoutId, setEditingScoutId] = useState<number | null>(null);
 
   // Radar IA de jugadores reales
   const [aiScoutQuery, setAiScoutQuery] = useState<string>('');
@@ -317,7 +317,7 @@ export default function App() {
   const [aiScoutLoading, setAiScoutLoading] = useState<boolean>(false);
   const [aiCandidates, setAiCandidates] = useState<AiScoutCandidate[]>([]);
 
-  // Formulario manual / texto bruto
+  // Formulario manual / edición / texto bruto
   const [rawScoutPaste, setRawScoutPaste] = useState<string>('');
   const [parsingScout, setParsingScout] = useState<boolean>(false);
   const [scLeague, setScLeague] = useState<string>('Primera División');
@@ -575,7 +575,7 @@ ${recentFreeNotes}`;
   }, [chatHistory, isAiLoading]);
 
   // ============================================================================
-  // SCOUTING JERÁRQUICO: LIGAS, SUBCARPETAS DE EQUIPOS, RADAR IA Y BÚSQUEDA
+  // SCOUTING JERÁRQUICO: LIGAS, SUBCARPETAS DE EQUIPOS, RADAR IA Y EDICIÓN
   // ============================================================================
   const saveScoutTree = (updated: ScoutFolderNode[]) => {
     setScoutTree(updated);
@@ -609,6 +609,35 @@ ${recentFreeNotes}`;
 
     setNewFolderInput('');
     setFolderCreatorMode('NONE');
+  };
+
+  const resetScoutForm = () => {
+    setEditingScoutId(null);
+    setScName('');
+    setScClub('');
+    setScAge('');
+    setScFoot('Diestro');
+    setScRole('');
+    setScPriority('Seguimiento');
+    setScStats({ tecnica: 7, tactica: 7, fisico: 7, defensa: 6, mental: 7 });
+    setScReport('');
+    setRawScoutPaste('');
+  };
+
+  const startEditScoutPlayer = (player: ScoutPlayer) => {
+    setEditingScoutId(player.id);
+    setScLeague(player.folder || 'Primera División');
+    setScTeamFolder(player.teamFolder || '');
+    setScName(player.name);
+    setScClub(player.club);
+    setScAge(player.age === '-' ? '' : player.age);
+    setScFoot(player.foot);
+    setScRole(player.role);
+    setScPriority(player.priority);
+    setScStats({ ...player.stats });
+    setScReport(player.report);
+    setScoutPanel('NEW_FORM');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const searchRealPlayersWithAi = async () => {
@@ -742,30 +771,51 @@ ${rawScoutPaste}`;
 
   const saveScoutPlayer = () => {
     if (!scName.trim() || !scRole.trim()) return;
-    const updated: ScoutPlayer[] = [
-      {
-        id: Date.now(),
-        folder: scLeague,
-        teamFolder: scTeamFolder,
-        name: scName.trim(),
-        club: scClub.trim() || scTeamFolder || 'Sin club',
-        age: scAge.trim() || '-',
-        foot: scFoot,
-        role: scRole.trim(),
-        priority: scPriority,
-        stats: scStats,
-        report: scReport.trim(),
-        date: new Date().toLocaleDateString('es-ES')
-      },
-      ...scouts
-    ];
-    setScouts(updated);
-    localStorage.setItem('tp_scouts', JSON.stringify(updated));
-    setScName('');
-    setScClub('');
-    setScAge('');
-    setScRole('');
-    setScReport('');
+
+    if (editingScoutId !== null) {
+      const updated = scouts.map((s) =>
+        s.id === editingScoutId
+          ? {
+              ...s,
+              folder: scLeague,
+              teamFolder: scTeamFolder,
+              name: scName.trim(),
+              club: scClub.trim() || scTeamFolder || 'Sin club',
+              age: scAge.trim() || '-',
+              foot: scFoot,
+              role: scRole.trim(),
+              priority: scPriority,
+              stats: { ...scStats },
+              report: scReport.trim(),
+              date: new Date().toLocaleDateString('es-ES')
+            }
+          : s
+      );
+      setScouts(updated);
+      localStorage.setItem('tp_scouts', JSON.stringify(updated));
+    } else {
+      const updated: ScoutPlayer[] = [
+        {
+          id: Date.now(),
+          folder: scLeague,
+          teamFolder: scTeamFolder,
+          name: scName.trim(),
+          club: scClub.trim() || scTeamFolder || 'Sin club',
+          age: scAge.trim() || '-',
+          foot: scFoot,
+          role: scRole.trim(),
+          priority: scPriority,
+          stats: { ...scStats },
+          report: scReport.trim(),
+          date: new Date().toLocaleDateString('es-ES')
+        },
+        ...scouts
+      ];
+      setScouts(updated);
+      localStorage.setItem('tp_scouts', JSON.stringify(updated));
+    }
+
+    resetScoutForm();
     setScoutPanel('NONE');
   };
 
@@ -773,6 +823,10 @@ ${rawScoutPaste}`;
     const updated = scouts.filter((s) => s.id !== id);
     setScouts(updated);
     localStorage.setItem('tp_scouts', JSON.stringify(updated));
+    if (editingScoutId === id) {
+      resetScoutForm();
+      setScoutPanel('NONE');
+    }
   };
 
   // ============================================================================
@@ -1377,7 +1431,7 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 3: SCOUTING JERÁRQUICO (LIGA -> EQUIPOS -> JUGADORES)
+          PESTAÑA 3: SCOUTING JERÁRQUICO + EDICIÓN DE FICHAS
       ====================================================================== */}
       {activeTab === 'scouting' && (
         <main className="p-4 space-y-3.5">
@@ -1397,7 +1451,10 @@ ${rawScoutPaste}`;
                 {scoutSortAlpha ? 'A-Z ↓' : 'Orden'}
               </button>
               <button
-                onClick={() => setScoutPanel(scoutPanel === 'AI_RADAR' ? 'NONE' : 'AI_RADAR')}
+                onClick={() => {
+                  resetScoutForm();
+                  setScoutPanel(scoutPanel === 'AI_RADAR' ? 'NONE' : 'AI_RADAR');
+                }}
                 className={`px-3 py-2 rounded-xl font-bold text-xs ${
                   scoutPanel === 'AI_RADAR' ? 'bg-sky-400 text-slate-950' : 'bg-[#111827] border border-sky-500/40 text-sky-300'
                 }`}
@@ -1405,7 +1462,15 @@ ${rawScoutPaste}`;
                 🔍 Radar IA
               </button>
               <button
-                onClick={() => setScoutPanel(scoutPanel === 'NEW_FORM' ? 'NONE' : 'NEW_FORM')}
+                onClick={() => {
+                  if (scoutPanel === 'NEW_FORM') {
+                    resetScoutForm();
+                    setScoutPanel('NONE');
+                  } else {
+                    resetScoutForm();
+                    setScoutPanel('NEW_FORM');
+                  }
+                }}
                 className={`px-3 py-2 rounded-xl font-bold text-xs ${
                   scoutPanel === 'NEW_FORM' ? 'bg-slate-700 text-white' : 'bg-emerald-500 text-slate-950'
                 }`}
@@ -1474,8 +1539,10 @@ ${rawScoutPaste}`;
                     onClick={() => {
                       setSelectedLeague(node.name);
                       setSelectedTeamFolder('TODOS');
-                      setScLeague(node.name);
-                      setScTeamFolder('');
+                      if (editingScoutId === null) {
+                        setScLeague(node.name);
+                        setScTeamFolder('');
+                      }
                       setAiScoutTargetLeague(node.name);
                       setAiScoutTargetTeam('');
                     }}
@@ -1530,7 +1597,9 @@ ${rawScoutPaste}`;
                         key={teamName}
                         onClick={() => {
                           setSelectedTeamFolder(teamName);
-                          setScTeamFolder(teamName);
+                          if (editingScoutId === null) {
+                            setScTeamFolder(teamName);
+                          }
                           setAiScoutTargetTeam(teamName);
                         }}
                         className={`px-2.5 py-1 rounded-lg shrink-0 ${
@@ -1659,26 +1728,43 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* PANEL B: FORMULARIO MANUAL / ESTRUCTURADOR DE NOTAS */}
+          {/* PANEL B: FORMULARIO CREAR / EDITAR FICHA DE JUGADOR */}
           {scoutPanel === 'NEW_FORM' && (
-            <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-4">
-              <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 space-y-2">
-                <p className="text-[11px] font-bold text-emerald-400">✨ Rellenar Ficha desde Notas Sueltas</p>
-                <textarea
-                  rows={2}
-                  value={rawScoutPaste}
-                  onChange={(e) => setRawScoutPaste(e.target.value)}
-                  placeholder="Pega notas de un partido o stats y la IA estructurará los datos..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
-                />
+            <div className="bg-[#111827] border border-emerald-500/40 rounded-2xl p-4 space-y-4">
+              <div className="flex justify-between items-center">
+                <span className="text-xs font-bold text-emerald-400 uppercase">
+                  {editingScoutId !== null ? `✏️ Editando ficha: ${scName || 'Jugador'}` : '📝 Nueva Ficha de Scouting'}
+                </span>
                 <button
-                  onClick={autoFillScoutWithAi}
-                  disabled={parsingScout}
-                  className="w-full py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs"
+                  onClick={() => {
+                    resetScoutForm();
+                    setScoutPanel('NONE');
+                  }}
+                  className="text-[11px] text-slate-400 underline"
                 >
-                  {parsingScout ? 'Analizando perfil...' : 'Estructurar Automáticamente'}
+                  Cancelar
                 </button>
               </div>
+
+              {editingScoutId === null && (
+                <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 space-y-2">
+                  <p className="text-[11px] font-bold text-emerald-400">✨ Rellenar Ficha desde Notas Sueltas</p>
+                  <textarea
+                    rows={2}
+                    value={rawScoutPaste}
+                    onChange={(e) => setRawScoutPaste(e.target.value)}
+                    placeholder="Pega notas de un partido o stats y la IA estructurará los datos..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                  />
+                  <button
+                    onClick={autoFillScoutWithAi}
+                    disabled={parsingScout}
+                    className="w-full py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs"
+                  >
+                    {parsingScout ? 'Analizando perfil...' : 'Estructurar Automáticamente'}
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -1796,7 +1882,7 @@ ${rawScoutPaste}`;
               </div>
 
               <textarea
-                rows={3}
+                rows={4}
                 value={scReport}
                 onChange={(e) => setScReport(e.target.value)}
                 placeholder="Observaciones de comportamiento con balón, sin balón y contexto..."
@@ -1804,7 +1890,7 @@ ${rawScoutPaste}`;
               />
 
               <button onClick={saveScoutPlayer} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
-                Guardar Jugador
+                {editingScoutId !== null ? 'Guardar Cambios de Ficha' : 'Guardar Jugador'}
               </button>
             </div>
           )}
@@ -1822,7 +1908,12 @@ ${rawScoutPaste}`;
               filteredScouts.map((s) => {
                 const avg = ((s.stats.tecnica + s.stats.tactica + s.stats.fisico + s.stats.defensa + s.stats.mental) / 5).toFixed(1);
                 return (
-                  <div key={s.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                  <div
+                    key={s.id}
+                    className={`bg-[#111827] border rounded-2xl p-4 space-y-3 ${
+                      editingScoutId === s.id ? 'border-emerald-400' : 'border-slate-800'
+                    }`}
+                  >
                     <div className="flex justify-between items-start gap-2">
                       <div>
                         <div className="flex items-center gap-1.5 flex-wrap mb-1">
@@ -1834,6 +1925,9 @@ ${rawScoutPaste}`;
                               🛡️ {s.teamFolder}
                             </span>
                           )}
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
+                            {s.priority}
+                          </span>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-bold text-base text-white">{s.name}</h3>
@@ -1844,9 +1938,22 @@ ${rawScoutPaste}`;
                         </p>
                         <p className="text-xs font-bold text-emerald-400 mt-0.5">{s.role}</p>
                       </div>
-                      <button onClick={() => deleteScout(s.id)} className="text-slate-500 hover:text-rose-400 text-xs p-1">
-                        🗑️
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => startEditScoutPlayer(s)}
+                          title="Editar ficha del jugador"
+                          className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold"
+                        >
+                          ✏️ Editar
+                        </button>
+                        <button
+                          onClick={() => deleteScout(s.id)}
+                          title="Eliminar ficha"
+                          className="text-slate-500 hover:text-rose-400 text-xs p-1"
+                        >
+                          🗑️
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
