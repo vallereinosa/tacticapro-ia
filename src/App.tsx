@@ -33,6 +33,7 @@ interface SavedBoard {
 
 interface ScoutPlayer {
   id: number;
+  folder: string;
   name: string;
   club: string;
   age: string;
@@ -50,10 +51,32 @@ interface ScoutPlayer {
   date: string;
 }
 
+interface AiScoutCandidate {
+  name: string;
+  club: string;
+  age: string;
+  foot: 'Diestro' | 'Zurdo' | 'Ambidiestro';
+  role: string;
+  tecnica: number;
+  tactica: number;
+  fisico: number;
+  defensa: number;
+  mental: number;
+  report: string;
+}
+
 interface NotebookEntry {
   id: number;
   title: string;
   phase: string;
+  content: string;
+  date: string;
+}
+
+interface FreeNote {
+  id: number;
+  notebook: string;
+  title: string;
   content: string;
   date: string;
 }
@@ -147,6 +170,9 @@ Hablas con un analista que lleva 20 años viendo fútbol con ojo crítico y busc
 - Estructura tus análisis en: 1) Lectura estructural (alturas, intervalos, fijaciones), 2) Ajuste táctico concreto, y 3) Riesgo asumido y vigilancia defensiva.
 - Cuestiona mis planteamientos cuando detectes un punto débil en mi estructura.`;
 
+const DEFAULT_SCOUT_FOLDERS = ['General / Mercado', 'Ligas Secundarias', 'Fútbol Base / Sub-21', 'Primera División'];
+const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas y Reflexiones', 'Balón Parado'];
+
 // ============================================================================
 // COMPONENTE PRINCIPAL
 // ============================================================================
@@ -161,7 +187,7 @@ export default function App() {
   const [showDnaEditor, setShowDnaEditor] = useState<boolean>(false);
 
   // Navegación
-  const [activeTab, setActiveTab] = useState<'pizarra' | 'mister' | 'scouting' | 'cuaderno'>('pizarra');
+  const [activeTab, setActiveTab] = useState<'pizarra' | 'mister' | 'scouting' | 'modelo' | 'apuntes'>('pizarra');
 
   // --------------------------------------------------------------------------
   // 1. PIZARRA TÁCTICA
@@ -199,8 +225,20 @@ export default function App() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // --------------------------------------------------------------------------
-  // 3. SCOUTING
+  // 3. SCOUTING POR CARPETAS + RADAR IA DE JUGADORES REALES
   // --------------------------------------------------------------------------
+  const [scoutFolders, setScoutFolders] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tp_scout_folders') || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_SCOUT_FOLDERS;
+    } catch {
+      return DEFAULT_SCOUT_FOLDERS;
+    }
+  });
+  const [selectedScoutFolder, setSelectedScoutFolder] = useState<string>('TODAS');
+  const [showNewFolderInput, setShowNewFolderInput] = useState<boolean>(false);
+  const [newFolderName, setNewFolderName] = useState<string>('');
+
   const [scouts, setScouts] = useState<ScoutPlayer[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('tp_scouts') || '[]');
@@ -208,10 +246,20 @@ export default function App() {
       return [];
     }
   });
-  const [showNewScout, setShowNewScout] = useState<boolean>(false);
+
+  // Paneles de Scouting: 'NONE' | 'AI_RADAR' | 'NEW_FORM'
+  const [scoutPanel, setScoutPanel] = useState<'NONE' | 'AI_RADAR' | 'NEW_FORM'>('NONE');
+
+  // Radar IA de jugadores reales
+  const [aiScoutQuery, setAiScoutQuery] = useState<string>('');
+  const [aiScoutTargetFolder, setAiScoutTargetFolder] = useState<string>(DEFAULT_SCOUT_FOLDERS[0]);
+  const [aiScoutLoading, setAiScoutLoading] = useState<boolean>(false);
+  const [aiCandidates, setAiCandidates] = useState<AiScoutCandidate[]>([]);
+
+  // Formulario manual / texto bruto
   const [rawScoutPaste, setRawScoutPaste] = useState<string>('');
   const [parsingScout, setParsingScout] = useState<boolean>(false);
-
+  const [scFolder, setScFolder] = useState<string>(DEFAULT_SCOUT_FOLDERS[0]);
   const [scName, setScName] = useState('');
   const [scClub, setScClub] = useState('');
   const [scAge, setScAge] = useState('');
@@ -222,9 +270,9 @@ export default function App() {
   const [scReport, setScReport] = useState('');
 
   // --------------------------------------------------------------------------
-  // 4. CUADERNO DE AUTOR
+  // 4. MODELO DE JUEGO
   // --------------------------------------------------------------------------
-  const [notes, setNotes] = useState<NotebookEntry[]>(() => {
+  const [modelNotes, setModelNotes] = useState<NotebookEntry[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('tp_notebook') || '[]');
     } catch {
@@ -232,9 +280,37 @@ export default function App() {
     }
   });
   const [notePhaseFilter, setNotePhaseFilter] = useState<string>('TODAS');
-  const [newNoteTitle, setNewNoteTitle] = useState('');
-  const [newNotePhase, setNewNotePhase] = useState('Organización Ofensiva');
-  const [newNoteContent, setNewNoteContent] = useState('');
+  const [newModelTitle, setNewModelTitle] = useState('');
+  const [newModelPhase, setNewModelPhase] = useState('Organización Ofensiva');
+  const [newModelContent, setNewModelContent] = useState('');
+
+  // --------------------------------------------------------------------------
+  // 5. CUADERNOS Y APUNTES LIBRES
+  // --------------------------------------------------------------------------
+  const [notebooksList, setNotebooksList] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tp_notebooks_list') || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_NOTEBOOKS;
+    } catch {
+      return DEFAULT_NOTEBOOKS;
+    }
+  });
+  const [freeNotes, setFreeNotes] = useState<FreeNote[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tp_free_notes') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [selectedNotebook, setSelectedNotebook] = useState<string>('TODOS');
+  const [newNotebookName, setNewNotebookName] = useState<string>('');
+  const [showNewNotebookInput, setShowNewNotebookInput] = useState<boolean>(false);
+  const [noteSearch, setNoteSearch] = useState<string>('');
+
+  const [fnNotebook, setFnNotebook] = useState<string>(DEFAULT_NOTEBOOKS[0]);
+  const [fnTitle, setFnTitle] = useState<string>('');
+  const [fnContent, setFnContent] = useState<string>('');
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
 
   // ============================================================================
   // LÓGICA DE PIZARRA
@@ -345,12 +421,12 @@ export default function App() {
   };
 
   // ============================================================================
-  // CONSTRUCCIÓN DE CONTEXTO VIVO (MODELO DE JUEGO + SCOUTING + ADN PROPIO)
+  // CONSTRUCCIÓN DE CONTEXTO VIVO (MODELO + SCOUTING + APUNTES + ADN PROPIO)
   // ============================================================================
   const buildFullCoachSystemInstruction = (): string => {
     const modelSummary =
-      notes.length > 0
-        ? notes
+      modelNotes.length > 0
+        ? modelNotes
             .slice(0, 15)
             .map((n) => `- [${n.phase}] ${n.title}: ${n.content}`)
             .join('\n')
@@ -359,10 +435,18 @@ export default function App() {
     const scoutSummary =
       scouts.length > 0
         ? scouts
-            .slice(0, 15)
-            .map((s) => `- ${s.name} (${s.club}, ${s.age} años, ${s.foot}) | Rol: ${s.role} | Estado: ${s.priority} | Notas: ${s.report}`)
+            .slice(0, 20)
+            .map((s) => `- [Carpeta: ${s.folder || 'General'}] ${s.name} (${s.club}, ${s.age} años, ${s.foot}) | Rol: ${s.role} | Estado: ${s.priority} | Notas: ${s.report}`)
             .join('\n')
         : 'Sin jugadores ojeados todavía.';
+
+    const recentFreeNotes =
+      freeNotes.length > 0
+        ? freeNotes
+            .slice(0, 10)
+            .map((fn) => `- [Cuaderno: ${fn.notebook}] ${fn.title}: ${fn.content}`)
+            .join('\n')
+        : 'Sin notas adicionales.';
 
     return `${aiCustomDna}
 
@@ -370,8 +454,11 @@ MEMORIA ACTUAL DEL ENTRENADOR (Úsala automáticamente cuando sea relevante):
 [MODELO DE JUEGO DEL ENTRENADOR]:
 ${modelSummary}
 
-[BASE DE DATOS DE SCOUTING DEL ENTRENADOR]:
-${scoutSummary}`;
+[BASE DE DATOS DE SCOUTING POR CARPETAS]:
+${scoutSummary}
+
+[APUNTES RECIENTES DE SUS CUADERNOS]:
+${recentFreeNotes}`;
   };
 
   const callGeminiAi = async (overridePrompt?: string) => {
@@ -437,8 +524,107 @@ ${scoutSummary}`;
   }, [chatHistory, isAiLoading]);
 
   // ============================================================================
-  // SCOUTING + AUTO-RELLENO IA
+  // SCOUTING: CARPETAS, RADAR DE JUGADORES REALES CON IA Y FICHAS
   // ============================================================================
+  const createScoutFolder = () => {
+    const clean = newFolderName.trim();
+    if (!clean) return;
+    if (!scoutFolders.includes(clean)) {
+      const updated = [...scoutFolders, clean];
+      setScoutFolders(updated);
+      localStorage.setItem('tp_scout_folders', JSON.stringify(updated));
+    }
+    setSelectedScoutFolder(clean);
+    setScFolder(clean);
+    setAiScoutTargetFolder(clean);
+    setNewFolderName('');
+    setShowNewFolderInput(false);
+  };
+
+  const searchRealPlayersWithAi = async () => {
+    if (!aiScoutQuery.trim()) return;
+    if (!geminiKey.trim()) {
+      setShowSettings(true);
+      return;
+    }
+
+    setAiScoutLoading(true);
+    setAiCandidates([]);
+    try {
+      const prompt = `Eres un director de scouting internacional de élite con conocimiento enciclopédico de fútbol profesional, segundas divisiones, ligas emergentes y fútbol base/sub-21.
+El entrenador busca jugadores REALES que encajen con esta petición: "${aiScoutQuery}".
+
+Propón 4 futbolistas REALES y contrastados (evita superestrellas obvias salvo que se pidan; prioriza talento real de ligas medias, segundas divisiones o promesas sub-21 según lo pedido).
+Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructura exacta:
+[
+  {
+    "name": "Nombre completo real del jugador",
+    "club": "Club y liga",
+    "age": "Edad aproximada o generación (ej. 21 años / 2005)",
+    "foot": "Diestro" | "Zurdo" | "Ambidiestro",
+    "role": "Rol táctico específico (ej. Pivote organizador / Carrilero largo)",
+    "tecnica": 1-10,
+    "tactica": 1-10,
+    "fisico": 1-10,
+    "defensa": 1-10,
+    "mental": 1-10,
+    "report": "Análisis táctico real de su juego: cómo se perfila, qué ventajas genera con balón, comportamiento sin balón y por qué encaja en lo pedido."
+  }
+]`;
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+          })
+        }
+      );
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || 'Error consultando radar IA');
+
+      const parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+      if (Array.isArray(parsed)) {
+        setAiCandidates(parsed);
+      }
+    } catch (err: any) {
+      alert(`Error en el Radar IA: ${err.message}`);
+    } finally {
+      setAiScoutLoading(false);
+    }
+  };
+
+  const addAiCandidateToFolder = (c: AiScoutCandidate) => {
+    const newPlayer: ScoutPlayer = {
+      id: Date.now() + Math.random(),
+      folder: aiScoutTargetFolder,
+      name: c.name,
+      club: c.club,
+      age: String(c.age),
+      foot: ['Diestro', 'Zurdo', 'Ambidiestro'].includes(c.foot) ? c.foot : 'Diestro',
+      role: c.role,
+      priority: 'Seguimiento',
+      stats: {
+        tecnica: Number(c.tecnica) || 7,
+        tactica: Number(c.tactica) || 7,
+        fisico: Number(c.fisico) || 7,
+        defensa: Number(c.defensa) || 6,
+        mental: Number(c.mental) || 7
+      },
+      report: c.report,
+      date: new Date().toLocaleDateString('es-ES')
+    };
+
+    const updated = [newPlayer, ...scouts];
+    setScouts(updated);
+    localStorage.setItem('tp_scouts', JSON.stringify(updated));
+    setAiCandidates((prev) => prev.filter((item) => item.name !== c.name));
+  };
+
   const autoFillScoutWithAi = async () => {
     if (!rawScoutPaste.trim()) return;
     if (!geminiKey.trim()) {
@@ -508,6 +694,7 @@ ${rawScoutPaste}`;
     const updated: ScoutPlayer[] = [
       {
         id: Date.now(),
+        folder: scFolder,
         name: scName.trim(),
         club: scClub.trim() || 'Sin club',
         age: scAge.trim() || '-',
@@ -527,7 +714,13 @@ ${rawScoutPaste}`;
     setScAge('');
     setScRole('');
     setScReport('');
-    setShowNewScout(false);
+    setScoutPanel('NONE');
+  };
+
+  const moveScoutToFolder = (id: number, newFolder: string) => {
+    const updated = scouts.map((s) => (s.id === id ? { ...s, folder: newFolder } : s));
+    setScouts(updated);
+    localStorage.setItem('tp_scouts', JSON.stringify(updated));
   };
 
   const deleteScout = (id: number) => {
@@ -537,23 +730,97 @@ ${rawScoutPaste}`;
   };
 
   // ============================================================================
-  // CUADERNO DE AUTOR
+  // MODELO DE JUEGO
   // ============================================================================
-  const saveNotebookEntry = (title: string, phase: string, content: string) => {
+  const saveModelEntry = (title: string, phase: string, content: string) => {
     if (!title.trim() || !content.trim()) return;
     const updated: NotebookEntry[] = [
       { id: Date.now(), title: title.trim(), phase, content: content.trim(), date: new Date().toLocaleDateString('es-ES') },
-      ...notes
+      ...modelNotes
     ];
-    setNotes(updated);
+    setModelNotes(updated);
     localStorage.setItem('tp_notebook', JSON.stringify(updated));
   };
 
-  const deleteNotebookEntry = (id: number) => {
-    const updated = notes.filter((n) => n.id !== id);
-    setNotes(updated);
+  const deleteModelEntry = (id: number) => {
+    const updated = modelNotes.filter((n) => n.id !== id);
+    setModelNotes(updated);
     localStorage.setItem('tp_notebook', JSON.stringify(updated));
   };
+
+  // ============================================================================
+  // CUADERNOS Y APUNTES LIBRES
+  // ============================================================================
+  const createNewNotebook = () => {
+    const clean = newNotebookName.trim();
+    if (!clean) return;
+    if (!notebooksList.includes(clean)) {
+      const updated = [...notebooksList, clean];
+      setNotebooksList(updated);
+      localStorage.setItem('tp_notebooks_list', JSON.stringify(updated));
+    }
+    setFnNotebook(clean);
+    setSelectedNotebook(clean);
+    setNewNotebookName('');
+    setShowNewNotebookInput(false);
+  };
+
+  const saveFreeNote = (notebook: string, title: string, content: string) => {
+    if (!title.trim() || !content.trim()) return;
+    if (editingNoteId !== null) {
+      const updated = freeNotes.map((n) =>
+        n.id === editingNoteId
+          ? { ...n, notebook, title: title.trim(), content: content.trim(), date: new Date().toLocaleDateString('es-ES') }
+          : n
+      );
+      setFreeNotes(updated);
+      localStorage.setItem('tp_free_notes', JSON.stringify(updated));
+      setEditingNoteId(null);
+    } else {
+      const updated: FreeNote[] = [
+        {
+          id: Date.now(),
+          notebook,
+          title: title.trim(),
+          content: content.trim(),
+          date: new Date().toLocaleDateString('es-ES')
+        },
+        ...freeNotes
+      ];
+      setFreeNotes(updated);
+      localStorage.setItem('tp_free_notes', JSON.stringify(updated));
+    }
+    setFnTitle('');
+    setFnContent('');
+  };
+
+  const startEditFreeNote = (n: FreeNote) => {
+    setEditingNoteId(n.id);
+    setFnNotebook(n.notebook);
+    setFnTitle(n.title);
+    setFnContent(n.content);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const deleteFreeNote = (id: number) => {
+    const updated = freeNotes.filter((n) => n.id !== id);
+    setFreeNotes(updated);
+    localStorage.setItem('tp_free_notes', JSON.stringify(updated));
+    if (editingNoteId === id) {
+      setEditingNoteId(null);
+      setFnTitle('');
+      setFnContent('');
+    }
+  };
+
+  const filteredScouts = scouts.filter((s) => selectedScoutFolder === 'TODAS' || (s.folder || 'General / Mercado') === selectedScoutFolder);
+
+  const filteredFreeNotes = freeNotes.filter((n) => {
+    const matchesNb = selectedNotebook === 'TODOS' || n.notebook === selectedNotebook;
+    const q = noteSearch.toLowerCase().trim();
+    const matchesQ = !q || n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q);
+    return matchesNb && matchesQ;
+  });
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 pb-24 select-none font-sans">
@@ -572,7 +839,7 @@ ${rawScoutPaste}`;
                 PRO COACH
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">Pizarra · IA Propia · Scouting</p>
+            <p className="text-[11px] text-slate-400">Pizarra · IA Propia · Scouting · Apuntes</p>
           </div>
         </div>
         <button
@@ -869,7 +1136,7 @@ ${rawScoutPaste}`;
             <div>
               <h2 className="font-bold text-sm text-white">El Míster · Tu IA Táctica</h2>
               <p className="text-[11px] text-emerald-400">
-                Conectada a {notes.length} principios y {scouts.length} informes
+                Lee {modelNotes.length} principios, {scouts.length} fichas y {freeNotes.length} apuntes
               </p>
             </div>
             <div className="flex gap-2">
@@ -887,15 +1154,11 @@ ${rawScoutPaste}`;
             </div>
           </div>
 
-          {/* EDITOR DEL ADN DE TU IA */}
           {showDnaEditor && (
             <div className="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 mb-2.5 space-y-2 shrink-0">
               <div className="flex justify-between items-center">
                 <span className="text-xs font-bold text-emerald-400">🧬 Instrucciones Maestras de tu IA</span>
-                <button
-                  onClick={() => setAiCustomDna(DEFAULT_AI_DNA)}
-                  className="text-[10px] text-slate-400 underline"
-                >
+                <button onClick={() => setAiCustomDna(DEFAULT_AI_DNA)} className="text-[10px] text-slate-400 underline">
                   Restaurar base
                 </button>
               </div>
@@ -917,7 +1180,6 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* Disparadores Rápidos */}
           <div className="flex gap-2 overflow-x-auto pb-2 mb-2 shrink-0 text-[11px]">
             {[
               {
@@ -930,7 +1192,7 @@ ${rawScoutPaste}`;
               },
               {
                 label: '🔭 Cruzar Scouting con mi Modelo',
-                prompt: 'Revisa los jugadores que tengo en mi base de datos de scouting y dime cómo encajan en los principios de mi modelo de juego.'
+                prompt: 'Revisa los jugadores que tengo en mis carpetas de scouting y dime cómo encajan en los principios de mi modelo de juego.'
               }
             ].map((item) => (
               <button
@@ -955,7 +1217,7 @@ ${rawScoutPaste}`;
                 <p className="font-bold text-emerald-400">Tu cuerpo técnico IA está operativo.</p>
                 <p>
                   Pulsa <strong>🧬 Entrenar ADN IA</strong> arriba si quieres moldear cómo piensa, qué estilo prioriza o cómo te exige. Todo lo que guardes en{' '}
-                  <strong>Modelo</strong> y <strong>Scouting</strong> pasa a formar parte de su memoria automáticamente.
+                  <strong>Modelo</strong>, <strong>Scouting</strong> y <strong>Apuntes</strong> pasa a formar parte de su memoria automáticamente.
                 </p>
               </div>
             ) : (
@@ -970,15 +1232,26 @@ ${rawScoutPaste}`;
                     className="mr-auto max-w-[94%] bg-[#111827] border border-slate-800 rounded-2xl rounded-bl-sm p-3.5 text-xs text-slate-200 leading-relaxed space-y-2"
                   >
                     <div className="whitespace-pre-line">{m.text}</div>
-                    <button
-                      onClick={() => {
-                        saveNotebookEntry('Concepto táctico del Míster', 'Organización Ofensiva', m.text);
-                        alert('Guardado en tu Modelo de Juego');
-                      }}
-                      className="text-[11px] text-emerald-400 font-bold pt-1 block"
-                    >
-                      📥 Guardar en mi Modelo de Juego
-                    </button>
+                    <div className="flex gap-3 pt-1">
+                      <button
+                        onClick={() => {
+                          saveModelEntry('Concepto táctico del Míster', 'Organización Ofensiva', m.text);
+                          alert('Guardado en tu Modelo de Juego');
+                        }}
+                        className="text-[11px] text-emerald-400 font-bold"
+                      >
+                        📥 A Modelo de Juego
+                      </button>
+                      <button
+                        onClick={() => {
+                          saveFreeNote(notebooksList[0] || 'Apuntes Tácticos', 'Nota del Míster IA', m.text);
+                          alert(`Guardado en Cuaderno: ${notebooksList[0] || 'Apuntes Tácticos'}`);
+                        }}
+                        className="text-[11px] text-sky-400 font-bold"
+                      >
+                        📓 A Cuaderno de Apuntes
+                      </button>
+                    </div>
                   </div>
                 )
               )
@@ -1004,32 +1277,168 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 3: SCOUTING Y PERFILES DE JUGADOR
+          PESTAÑA 3: SCOUTING POR CARPETAS + RADAR DE JUGADORES REALES IA
       ====================================================================== */}
       {activeTab === 'scouting' && (
         <main className="p-4 space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-2">
             <div>
-              <h2 className="font-bold text-white text-base">Scouting & Perfiles</h2>
-              <p className="text-xs text-slate-400">Base de datos propia de talento y roles</p>
+              <h2 className="font-bold text-white text-base">Scouting por Carpetas</h2>
+              <p className="text-xs text-slate-400">Organiza ligas, promesas y descubre talento real con IA</p>
             </div>
-            <button
-              onClick={() => setShowNewScout(!showNewScout)}
-              className="px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
-            >
-              {showNewScout ? 'Cerrar' : '+ Nuevo Informe'}
-            </button>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => setScoutPanel(scoutPanel === 'AI_RADAR' ? 'NONE' : 'AI_RADAR')}
+                className={`px-3 py-2 rounded-xl font-bold text-xs ${
+                  scoutPanel === 'AI_RADAR' ? 'bg-sky-400 text-slate-950' : 'bg-[#111827] border border-sky-500/40 text-sky-300'
+                }`}
+              >
+                🔍 Radar IA
+              </button>
+              <button
+                onClick={() => setScoutPanel(scoutPanel === 'NEW_FORM' ? 'NONE' : 'NEW_FORM')}
+                className={`px-3 py-2 rounded-xl font-bold text-xs ${
+                  scoutPanel === 'NEW_FORM' ? 'bg-slate-700 text-white' : 'bg-emerald-500 text-slate-950'
+                }`}
+              >
+                {scoutPanel === 'NEW_FORM' ? 'Cerrar' : '+ Ficha'}
+              </button>
+            </div>
           </div>
 
-          {showNewScout && (
+          {/* NAVEGADOR DE CARPETAS DE SCOUTING */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold">
+              <button
+                onClick={() => setSelectedScoutFolder('TODAS')}
+                className={`px-3 py-1.5 rounded-lg shrink-0 ${
+                  selectedScoutFolder === 'TODAS' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+                }`}
+              >
+                📁 Todas ({scouts.length})
+              </button>
+              {scoutFolders.map((folder) => {
+                const count = scouts.filter((s) => (s.folder || 'General / Mercado') === folder).length;
+                return (
+                  <button
+                    key={folder}
+                    onClick={() => {
+                      setSelectedScoutFolder(folder);
+                      setScFolder(folder);
+                      setAiScoutTargetFolder(folder);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg shrink-0 ${
+                      selectedScoutFolder === folder
+                        ? 'bg-emerald-500 text-slate-950 font-bold'
+                        : 'bg-[#111827] border border-slate-800 text-slate-300'
+                    }`}
+                  >
+                    📂 {folder} ({count})
+                  </button>
+                );
+              })}
+              <button
+                onClick={() => setShowNewFolderInput(!showNewFolderInput)}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-emerald-400 font-bold shrink-0"
+              >
+                + Carpeta
+              </button>
+            </div>
+
+            {showNewFolderInput && (
+              <div className="flex gap-2 bg-[#111827] border border-slate-800 p-2.5 rounded-xl">
+                <input
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="Nombre carpeta (ej. Segunda División / Promesas Sub-20)..."
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+                />
+                <button onClick={createScoutFolder} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">
+                  Crear
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* PANEL A: RADAR IA PARA INTEGRAR JUGADORES REALES */}
+          {scoutPanel === 'AI_RADAR' && (
+            <div className="bg-[#111827] border border-sky-500/40 rounded-2xl p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-sky-400 uppercase">🔭 Buscador de Jugadores Reales con IA</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Describe el perfil, liga o categoría que no conoces y la IA te propondrá futbolistas reales listos para archivar en tus carpetas.
+                </p>
+              </div>
+
+              <textarea
+                rows={2}
+                value={aiScoutQuery}
+                onChange={(e) => setAiScoutQuery(e.target.value)}
+                placeholder="Ej. 4 pivotes sub-22 de Segunda División española o ligas europeas medias con buen primer pase bajo presión..."
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
+              />
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400 shrink-0">Guardar en:</span>
+                <select
+                  value={aiScoutTargetFolder}
+                  onChange={(e) => setAiScoutTargetFolder(e.target.value)}
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-emerald-400 font-bold"
+                >
+                  {scoutFolders.map((f) => (
+                    <option key={f} value={f}>
+                      📂 {f}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={searchRealPlayersWithAi}
+                  disabled={aiScoutLoading}
+                  className="px-4 py-2 rounded-xl bg-sky-400 text-slate-950 font-bold text-xs shrink-0"
+                >
+                  {aiScoutLoading ? 'Buscando...' : 'Buscar Talento'}
+                </button>
+              </div>
+
+              {/* Resultados de Jugadores Reales propuestos por la IA */}
+              {aiCandidates.length > 0 && (
+                <div className="space-y-2.5 pt-2">
+                  {aiCandidates.map((c, idx) => (
+                    <div key={idx} className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                      <div className="flex justify-between items-start gap-2">
+                        <div>
+                          <p className="font-bold text-sm text-white">{c.name}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {c.club} · {c.age} · {c.foot}
+                          </p>
+                          <p className="text-[11px] font-bold text-sky-400 mt-0.5">{c.role}</p>
+                        </div>
+                        <button
+                          onClick={() => addAiCandidateToFolder(c)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] shrink-0"
+                        >
+                          + Guardar en Carpeta
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{c.report}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* PANEL B: FORMULARIO MANUAL / ESTRUCTURADOR DE NOTAS */}
+          {scoutPanel === 'NEW_FORM' && (
             <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-4">
               <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-3 space-y-2">
-                <p className="text-[11px] font-bold text-emerald-400">✨ Estructurador Automático con IA</p>
+                <p className="text-[11px] font-bold text-emerald-400">✨ Rellenar Ficha desde Notas Sueltas</p>
                 <textarea
                   rows={2}
                   value={rawScoutPaste}
                   onChange={(e) => setRawScoutPaste(e.target.value)}
-                  placeholder="Pega notas sueltas de un partido o stats de FBref/Transfermarkt y la IA rellenará la ficha..."
+                  placeholder="Pega notas de un partido o stats y la IA estructurará los datos..."
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
                 />
                 <button
@@ -1037,8 +1446,23 @@ ${rawScoutPaste}`;
                   disabled={parsingScout}
                   className="w-full py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs"
                 >
-                  {parsingScout ? 'Analizando perfil...' : 'Generar Ficha desde Texto'}
+                  {parsingScout ? 'Analizando perfil...' : 'Estructurar Automáticamente'}
                 </button>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Carpeta de destino</label>
+                <select
+                  value={scFolder}
+                  onChange={(e) => setScFolder(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold"
+                >
+                  {scoutFolders.map((f) => (
+                    <option key={f} value={f}>
+                      📂 {f}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1127,35 +1551,53 @@ ${rawScoutPaste}`;
               />
 
               <button onClick={saveScoutPlayer} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
-                Guardar Informe de Scouting
+                Guardar en Carpeta
               </button>
             </div>
           )}
 
+          {/* LISTADO DE JUGADORES EN LA CARPETA ACTIVA */}
           <div className="space-y-3">
-            {scouts.length === 0 ? (
-              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
-                Aún no tienes jugadores registrados. Pulsa <strong>+ Nuevo Informe</strong> para crear tu primera ficha.
+            {filteredScouts.length === 0 ? (
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400 space-y-1">
+                <p>No hay jugadores en esta carpeta todavía.</p>
+                <p>
+                  Usa <strong>🔍 Radar IA</strong> para descubrir jugadores reales o pulsa <strong>+ Ficha</strong>.
+                </p>
               </div>
             ) : (
-              scouts.map((s) => {
+              filteredScouts.map((s) => {
                 const avg = ((s.stats.tecnica + s.stats.tactica + s.stats.fisico + s.stats.defensa + s.stats.mental) / 5).toFixed(1);
                 return (
                   <div key={s.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-bold text-base text-white">{s.name}</h3>
                           <span className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-black text-xs">{avg}</span>
                         </div>
                         <p className="text-xs text-slate-400">
-                          {s.club} · {s.age} años · {s.foot}
+                          {s.club} · {s.age} · {s.foot}
                         </p>
                         <p className="text-xs font-bold text-emerald-400 mt-0.5">{s.role}</p>
                       </div>
-                      <button onClick={() => deleteScout(s.id)} className="text-slate-500 hover:text-rose-400 text-xs">
-                        🗑️
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={s.folder || 'General / Mercado'}
+                          onChange={(e) => moveScoutToFolder(s.id, e.target.value)}
+                          title="Mover a otra carpeta"
+                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[10px] text-slate-300 max-w-[115px]"
+                        >
+                          {scoutFolders.map((f) => (
+                            <option key={f} value={f}>
+                              📂 {f}
+                            </option>
+                          ))}
+                        </select>
+                        <button onClick={() => deleteScout(s.id)} className="text-slate-500 hover:text-rose-400 text-xs p-1">
+                          🗑️
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
@@ -1183,26 +1625,26 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 4: CUADERNO DE AUTOR (MODELO DE JUEGO)
+          PESTAÑA 4: MODELO DE JUEGO (PRINCIPIOS ESTRUCTURALES)
       ====================================================================== */}
-      {activeTab === 'cuaderno' && (
+      {activeTab === 'modelo' && (
         <main className="p-4 space-y-4">
           <div>
-            <h2 className="font-bold text-white text-base">Modelo de Juego & Apuntes</h2>
-            <p className="text-xs text-slate-400">Tu libro de estilo (alimenta directamente a tu IA)</p>
+            <h2 className="font-bold text-white text-base">Modelo de Juego</h2>
+            <p className="text-xs text-slate-400">Principios tácticos por fases (alimentan al Míster IA)</p>
           </div>
 
           <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
             <input
               type="text"
-              value={newNoteTitle}
-              onChange={(e) => setNewNoteTitle(e.target.value)}
+              value={newModelTitle}
+              onChange={(e) => setNewModelTitle(e.target.value)}
               placeholder="Principio táctico (ej. Activación tras pérdida en zona de balón)"
               className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
             />
             <select
-              value={newNotePhase}
-              onChange={(e) => setNewNotePhase(e.target.value)}
+              value={newModelPhase}
+              onChange={(e) => setNewModelPhase(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold"
             >
               <option value="Organización Ofensiva">Organización Ofensiva</option>
@@ -1213,20 +1655,20 @@ ${rawScoutPaste}`;
             </select>
             <textarea
               rows={3}
-              value={newNoteContent}
-              onChange={(e) => setNewNoteContent(e.target.value)}
+              value={newModelContent}
+              onChange={(e) => setNewModelContent(e.target.value)}
               placeholder="Desarrolla el comportamiento colectivo e individual..."
               className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
             />
             <button
               onClick={() => {
-                saveNotebookEntry(newNoteTitle, newNotePhase, newNoteContent);
-                setNewNoteTitle('');
-                setNewNoteContent('');
+                saveModelEntry(newModelTitle, newModelPhase, newModelContent);
+                setNewModelTitle('');
+                setNewModelContent('');
               }}
               className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
             >
-              + Añadir a mi Modelo de Juego
+              + Añadir Principio al Modelo
             </button>
           </div>
 
@@ -1247,13 +1689,13 @@ ${rawScoutPaste}`;
           </div>
 
           <div className="space-y-3">
-            {notes
+            {modelNotes
               .filter((n) => notePhaseFilter === 'TODAS' || n.phase === notePhaseFilter)
               .map((n) => (
                 <div key={n.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-2">
                   <div className="flex justify-between items-center">
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{n.phase}</span>
-                    <button onClick={() => deleteNotebookEntry(n.id)} className="text-slate-500 hover:text-rose-400 text-xs">
+                    <button onClick={() => deleteModelEntry(n.id)} className="text-slate-500 hover:text-rose-400 text-xs">
                       🗑️
                     </button>
                   </div>
@@ -1266,13 +1708,171 @@ ${rawScoutPaste}`;
         </main>
       )}
 
-      {/* NAVEGACIÓN INFERIOR */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#090d16]/95 backdrop-blur border-t border-slate-800 grid grid-cols-4 py-2 text-[11px] font-semibold">
+      {/* =====================================================================
+          PESTAÑA 5: CUADERNOS Y APUNTES LIBRES
+      ====================================================================== */}
+      {activeTab === 'apuntes' && (
+        <main className="p-4 space-y-4">
+          <div className="flex justify-between items-center">
+            <div>
+              <h2 className="font-bold text-white text-base">Cuadernos y Apuntes</h2>
+              <p className="text-xs text-slate-400">Notas de partidos, ideas sueltas y reflexiones por cuaderno</p>
+            </div>
+            <button
+              onClick={() => setShowNewNotebookInput(!showNewNotebookInput)}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-emerald-400 font-bold text-xs"
+            >
+              + Cuaderno
+            </button>
+          </div>
+
+          {showNewNotebookInput && (
+            <div className="flex gap-2 bg-[#111827] border border-slate-800 p-2.5 rounded-xl">
+              <input
+                type="text"
+                value={newNotebookName}
+                onChange={(e) => setNewNotebookName(e.target.value)}
+                placeholder="Nombre del cuaderno (ej. Champions 26/27)..."
+                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
+              />
+              <button onClick={createNewNotebook} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">
+                Crear
+              </button>
+            </div>
+          )}
+
+          {/* Selector de Cuadernos */}
+          <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs font-semibold">
+            <button
+              onClick={() => setSelectedNotebook('TODOS')}
+              className={`px-3 py-1.5 rounded-lg shrink-0 ${
+                selectedNotebook === 'TODOS' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+              }`}
+            >
+              📚 Todos ({freeNotes.length})
+            </button>
+            {notebooksList.map((nb) => {
+              const count = freeNotes.filter((n) => n.notebook === nb).length;
+              return (
+                <button
+                  key={nb}
+                  onClick={() => {
+                    setSelectedNotebook(nb);
+                    setFnNotebook(nb);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg shrink-0 ${
+                    selectedNotebook === nb ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+                  }`}
+                >
+                  📓 {nb} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Editor de Nota / Apunte */}
+          <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-bold text-emerald-400">
+                {editingNoteId !== null ? '✏️ Editando Apunte' : '📝 Nuevo Apunte'}
+              </span>
+              {editingNoteId !== null && (
+                <button
+                  onClick={() => {
+                    setEditingNoteId(null);
+                    setFnTitle('');
+                    setFnContent('');
+                  }}
+                  className="text-[11px] text-slate-400 underline"
+                >
+                  Cancelar edición
+                </button>
+              )}
+            </div>
+
+            <select
+              value={fnNotebook}
+              onChange={(e) => setFnNotebook(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold"
+            >
+              {notebooksList.map((nb) => (
+                <option key={nb} value={nb}>
+                  📓 Cuaderno: {nb}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="text"
+              value={fnTitle}
+              onChange={(e) => setFnTitle(e.target.value)}
+              placeholder="Título del apunte..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
+            />
+
+            <textarea
+              rows={4}
+              value={fnContent}
+              onChange={(e) => setFnContent(e.target.value)}
+              placeholder="Escribe tus notas, observaciones de un partido, ajustes que viste en directo..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
+            />
+
+            <button
+              onClick={() => saveFreeNote(fnNotebook, fnTitle, fnContent)}
+              className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
+            >
+              {editingNoteId !== null ? 'Actualizar Apunte' : '+ Guardar Apunte en Cuaderno'}
+            </button>
+          </div>
+
+          {/* Buscador dentro de apuntes */}
+          <input
+            type="text"
+            value={noteSearch}
+            onChange={(e) => setNoteSearch(e.target.value)}
+            placeholder="🔍 Buscar en mis apuntes..."
+            className="w-full bg-[#111827] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
+          />
+
+          {/* Listado de Apuntes */}
+          <div className="space-y-3">
+            {filteredFreeNotes.length === 0 ? (
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">
+                No hay apuntes en este cuaderno todavía.
+              </div>
+            ) : (
+              filteredFreeNotes.map((n) => (
+                <div key={n.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">📓 {n.notebook}</span>
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => startEditFreeNote(n)} className="text-slate-400 hover:text-emerald-400 text-xs">
+                        ✏️
+                      </button>
+                      <button onClick={() => deleteFreeNote(n.id)} className="text-slate-500 hover:text-rose-400 text-xs">
+                        🗑️
+                      </button>
+                    </div>
+                  </div>
+                  <h3 className="font-bold text-sm text-white">{n.title}</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line">{n.content}</p>
+                  <p className="text-[10px] text-slate-500 text-right">{n.date}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* BARRA DE NAVEGACIÓN INFERIOR (5 PESTAÑAS) */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#090d16]/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 py-2 text-[10px] font-semibold">
         {[
           { id: 'pizarra', icon: '🏟️', label: 'Pizarra' },
           { id: 'mister', icon: '🧠', label: 'El Míster' },
           { id: 'scouting', icon: '🔭', label: 'Scouting' },
-          { id: 'cuaderno', icon: '📓', label: 'Modelo' }
+          { id: 'modelo', icon: '🧭', label: 'Modelo' },
+          { id: 'apuntes', icon: '📓', label: 'Apuntes' }
         ].map((tab) => (
           <button
             key={tab.id}
