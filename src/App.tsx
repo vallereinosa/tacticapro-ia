@@ -31,9 +31,15 @@ interface SavedBoard {
   date: string;
 }
 
+interface ScoutFolderNode {
+  name: string;
+  teams: string[];
+}
+
 interface ScoutPlayer {
   id: number;
-  folder: string;
+  folder: string; // Liga / Categoría
+  teamFolder: string; // Subcarpeta Equipo (o '' si va en la raíz de la liga)
   name: string;
   club: string;
   age: string;
@@ -170,18 +176,22 @@ Hablas con un analista que lleva 20 años viendo fútbol con ojo crítico y busc
 - Estructura tus análisis en: 1) Lectura estructural (alturas, intervalos, fijaciones), 2) Ajuste táctico concreto, y 3) Riesgo asumido y vigilancia defensiva.
 - Cuestiona mis planteamientos cuando detectes un punto débil en mi estructura.`;
 
-const DEFAULT_SCOUT_FOLDERS = ['General / Mercado', 'Ligas Secundarias', 'Fútbol Base / Sub-21', 'Primera División'];
+const DEFAULT_SCOUT_TREE: ScoutFolderNode[] = [
+  { name: 'Primera División', teams: ['Real Madrid', 'FC Barcelona', 'Atlético de Madrid', 'Athletic Club', 'Real Sociedad'] },
+  { name: 'Segunda División', teams: ['Real Racing Club', 'Sporting de Gijón', 'Real Oviedo'] },
+  { name: 'Fútbol Base / Sub-21', teams: [] },
+  { name: 'General / Mercado', teams: [] }
+];
+
 const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas y Reflexiones', 'Balón Parado'];
 
 // ============================================================================
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function App() {
-  // Configuración Motor IA
+  // Configuración Motor IA (Gemini 3)
   const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
-  const [aiModel, setAiModel] = useState<'gemini-3.5-flash' | 'gemini-3.5-pro'>(
-    () => (localStorage.getItem('tp_ai_model') as any) || 'gemini-3.5-flash'
-  );
+  const [aiModel, setAiModel] = useState<string>(() => localStorage.getItem('tp_ai_model') || 'gemini-3-flash-preview');
   const [aiCustomDna, setAiCustomDna] = useState<string>(() => localStorage.getItem('tp_ai_dna') || DEFAULT_AI_DNA);
   const [showSettings, setShowSettings] = useState<boolean>(!localStorage.getItem('tp_gemini_key'));
   const [showDnaEditor, setShowDnaEditor] = useState<boolean>(false);
@@ -225,19 +235,25 @@ export default function App() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // --------------------------------------------------------------------------
-  // 3. SCOUTING POR CARPETAS + RADAR IA DE JUGADORES REALES
+  // 3. SCOUTING JERÁRQUICO (LIGA -> EQUIPO -> JUGADOR) + ORDEN A-Z + BUSCADOR
   // --------------------------------------------------------------------------
-  const [scoutFolders, setScoutFolders] = useState<string[]>(() => {
+  const [scoutTree, setScoutTree] = useState<ScoutFolderNode[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('tp_scout_folders') || 'null');
-      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_SCOUT_FOLDERS;
+      const saved = JSON.parse(localStorage.getItem('tp_scout_tree') || 'null');
+      return Array.isArray(saved) && saved.length > 0 ? saved : DEFAULT_SCOUT_TREE;
     } catch {
-      return DEFAULT_SCOUT_FOLDERS;
+      return DEFAULT_SCOUT_TREE;
     }
   });
-  const [selectedScoutFolder, setSelectedScoutFolder] = useState<string>('TODAS');
-  const [showNewFolderInput, setShowNewFolderInput] = useState<boolean>(false);
-  const [newFolderName, setNewFolderName] = useState<string>('');
+
+  const [selectedLeague, setSelectedLeague] = useState<string>('TODAS');
+  const [selectedTeamFolder, setSelectedTeamFolder] = useState<string>('TODOS');
+  const [scoutSortAlpha, setScoutSortAlpha] = useState<boolean>(true);
+  const [scoutSearch, setScoutSearch] = useState<string>('');
+
+  // Crear nueva carpeta de liga o subcarpeta de equipo
+  const [folderCreatorMode, setFolderCreatorMode] = useState<'NONE' | 'LEAGUE' | 'TEAM'>('NONE');
+  const [newFolderInput, setNewFolderInput] = useState<string>('');
 
   const [scouts, setScouts] = useState<ScoutPlayer[]>(() => {
     try {
@@ -247,19 +263,20 @@ export default function App() {
     }
   });
 
-  // Paneles de Scouting: 'NONE' | 'AI_RADAR' | 'NEW_FORM'
   const [scoutPanel, setScoutPanel] = useState<'NONE' | 'AI_RADAR' | 'NEW_FORM'>('NONE');
 
   // Radar IA de jugadores reales
   const [aiScoutQuery, setAiScoutQuery] = useState<string>('');
-  const [aiScoutTargetFolder, setAiScoutTargetFolder] = useState<string>(DEFAULT_SCOUT_FOLDERS[0]);
+  const [aiScoutTargetLeague, setAiScoutTargetLeague] = useState<string>('Primera División');
+  const [aiScoutTargetTeam, setAiScoutTargetTeam] = useState<string>('');
   const [aiScoutLoading, setAiScoutLoading] = useState<boolean>(false);
   const [aiCandidates, setAiCandidates] = useState<AiScoutCandidate[]>([]);
 
   // Formulario manual / texto bruto
   const [rawScoutPaste, setRawScoutPaste] = useState<string>('');
   const [parsingScout, setParsingScout] = useState<boolean>(false);
-  const [scFolder, setScFolder] = useState<string>(DEFAULT_SCOUT_FOLDERS[0]);
+  const [scLeague, setScLeague] = useState<string>('Primera División');
+  const [scTeamFolder, setScTeamFolder] = useState<string>('');
   const [scName, setScName] = useState('');
   const [scClub, setScClub] = useState('');
   const [scAge, setScAge] = useState('');
@@ -435,8 +452,11 @@ export default function App() {
     const scoutSummary =
       scouts.length > 0
         ? scouts
-            .slice(0, 20)
-            .map((s) => `- [Carpeta: ${s.folder || 'General'}] ${s.name} (${s.club}, ${s.age} años, ${s.foot}) | Rol: ${s.role} | Estado: ${s.priority} | Notas: ${s.report}`)
+            .slice(0, 25)
+            .map(
+              (s) =>
+                `- [${s.folder}${s.teamFolder ? ' > ' + s.teamFolder : ''}] ${s.name} (${s.club}, ${s.age}, ${s.foot}) | Rol: ${s.role} | Estado: ${s.priority} | Notas: ${s.report}`
+            )
             .join('\n')
         : 'Sin jugadores ojeados todavía.';
 
@@ -454,7 +474,7 @@ MEMORIA ACTUAL DEL ENTRENADOR (Úsala automáticamente cuando sea relevante):
 [MODELO DE JUEGO DEL ENTRENADOR]:
 ${modelSummary}
 
-[BASE DE DATOS DE SCOUTING POR CARPETAS]:
+[BASE DE DATOS DE SCOUTING POR LIGAS Y EQUIPOS]:
 ${scoutSummary}
 
 [APUNTES RECIENTES DE SUS CUADERNOS]:
@@ -479,7 +499,7 @@ ${recentFreeNotes}`;
 
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -524,21 +544,40 @@ ${recentFreeNotes}`;
   }, [chatHistory, isAiLoading]);
 
   // ============================================================================
-  // SCOUTING: CARPETAS, RADAR DE JUGADORES REALES CON IA Y FICHAS
+  // SCOUTING JERÁRQUICO: LIGAS, SUBCARPETAS DE EQUIPOS, RADAR IA Y BÚSQUEDA
   // ============================================================================
-  const createScoutFolder = () => {
-    const clean = newFolderName.trim();
+  const saveScoutTree = (updated: ScoutFolderNode[]) => {
+    setScoutTree(updated);
+    localStorage.setItem('tp_scout_tree', JSON.stringify(updated));
+  };
+
+  const handleCreateLeagueOrTeam = () => {
+    const clean = newFolderInput.trim();
     if (!clean) return;
-    if (!scoutFolders.includes(clean)) {
-      const updated = [...scoutFolders, clean];
-      setScoutFolders(updated);
-      localStorage.setItem('tp_scout_folders', JSON.stringify(updated));
+
+    if (folderCreatorMode === 'LEAGUE') {
+      if (!scoutTree.some((node) => node.name.toLowerCase() === clean.toLowerCase())) {
+        const updated = [...scoutTree, { name: clean, teams: [] }];
+        saveScoutTree(updated);
+      }
+      setSelectedLeague(clean);
+      setSelectedTeamFolder('TODOS');
+      setScLeague(clean);
+      setAiScoutTargetLeague(clean);
+    } else if (folderCreatorMode === 'TEAM' && selectedLeague !== 'TODAS') {
+      const updated = scoutTree.map((node) => {
+        if (node.name !== selectedLeague) return node;
+        if (node.teams.some((t) => t.toLowerCase() === clean.toLowerCase())) return node;
+        return { ...node, teams: [...node.teams, clean] };
+      });
+      saveScoutTree(updated);
+      setSelectedTeamFolder(clean);
+      setScTeamFolder(clean);
+      setAiScoutTargetTeam(clean);
     }
-    setSelectedScoutFolder(clean);
-    setScFolder(clean);
-    setAiScoutTargetFolder(clean);
-    setNewFolderName('');
-    setShowNewFolderInput(false);
+
+    setNewFolderInput('');
+    setFolderCreatorMode('NONE');
   };
 
   const searchRealPlayersWithAi = async () => {
@@ -551,16 +590,16 @@ ${recentFreeNotes}`;
     setAiScoutLoading(true);
     setAiCandidates([]);
     try {
-      const prompt = `Eres un director de scouting internacional de élite con conocimiento enciclopédico de fútbol profesional, segundas divisiones, ligas emergentes y fútbol base/sub-21.
+      const prompt = `Eres un director de scouting internacional de élite con conocimiento enciclopédico de fútbol profesional, Primera y Segunda División, ligas emergentes y fútbol base/sub-21.
 El entrenador busca jugadores REALES que encajen con esta petición: "${aiScoutQuery}".
 
-Propón 4 futbolistas REALES y contrastados (evita superestrellas obvias salvo que se pidan; prioriza talento real de ligas medias, segundas divisiones o promesas sub-21 según lo pedido).
+Propón 4 futbolistas REALES y contrastados.
 Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructura exacta:
 [
   {
     "name": "Nombre completo real del jugador",
     "club": "Club y liga",
-    "age": "Edad aproximada o generación (ej. 21 años / 2005)",
+    "age": "Edad o generación (ej. 21 años / 2005)",
     "foot": "Diestro" | "Zurdo" | "Ambidiestro",
     "role": "Rol táctico específico (ej. Pivote organizador / Carrilero largo)",
     "tecnica": 1-10,
@@ -573,7 +612,7 @@ Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructu
 ]`;
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${aiModel}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -601,7 +640,8 @@ Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructu
   const addAiCandidateToFolder = (c: AiScoutCandidate) => {
     const newPlayer: ScoutPlayer = {
       id: Date.now() + Math.random(),
-      folder: aiScoutTargetFolder,
+      folder: aiScoutTargetLeague,
+      teamFolder: aiScoutTargetTeam,
       name: c.name,
       club: c.club,
       age: String(c.age),
@@ -653,7 +693,7 @@ TEXTO BRUTO:
 ${rawScoutPaste}`;
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -694,9 +734,10 @@ ${rawScoutPaste}`;
     const updated: ScoutPlayer[] = [
       {
         id: Date.now(),
-        folder: scFolder,
+        folder: scLeague,
+        teamFolder: scTeamFolder,
         name: scName.trim(),
-        club: scClub.trim() || 'Sin club',
+        club: scClub.trim() || scTeamFolder || 'Sin club',
         age: scAge.trim() || '-',
         foot: scFoot,
         role: scRole.trim(),
@@ -715,12 +756,6 @@ ${rawScoutPaste}`;
     setScRole('');
     setScReport('');
     setScoutPanel('NONE');
-  };
-
-  const moveScoutToFolder = (id: number, newFolder: string) => {
-    const updated = scouts.map((s) => (s.id === id ? { ...s, folder: newFolder } : s));
-    setScouts(updated);
-    localStorage.setItem('tp_scouts', JSON.stringify(updated));
   };
 
   const deleteScout = (id: number) => {
@@ -813,7 +848,54 @@ ${rawScoutPaste}`;
     }
   };
 
-  const filteredScouts = scouts.filter((s) => selectedScoutFolder === 'TODAS' || (s.folder || 'General / Mercado') === selectedScoutFolder);
+  // ============================================================================
+  // FILTROS Y ORDENACIÓN ALFABÉTICA DE SCOUTING
+  // ============================================================================
+  const displayedLeagues = scoutSortAlpha
+    ? [...scoutTree].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+    : scoutTree;
+
+  const activeLeagueNode = scoutTree.find((n) => n.name === selectedLeague);
+  const displayedTeams = activeLeagueNode
+    ? scoutSortAlpha
+      ? [...activeLeagueNode.teams].sort((a, b) => a.localeCompare(b, 'es'))
+      : activeLeagueNode.teams
+    : [];
+
+  const qScout = scoutSearch.toLowerCase().trim();
+
+  // Coincidencias de carpetas/equipos cuando hay búsqueda activa
+  const matchingFoldersAndTeams = qScout
+    ? scoutTree.flatMap((node) => {
+        const matches: { league: string; team?: string }[] = [];
+        if (node.name.toLowerCase().includes(qScout)) {
+          matches.push({ league: node.name });
+        }
+        node.teams.forEach((t) => {
+          if (t.toLowerCase().includes(qScout)) {
+            matches.push({ league: node.name, team: t });
+          }
+        });
+        return matches;
+      })
+    : [];
+
+  const filteredScouts = scouts
+    .filter((s) => {
+      if (qScout) {
+        return (
+          s.name.toLowerCase().includes(qScout) ||
+          s.club.toLowerCase().includes(qScout) ||
+          s.role.toLowerCase().includes(qScout) ||
+          (s.folder || '').toLowerCase().includes(qScout) ||
+          (s.teamFolder || '').toLowerCase().includes(qScout)
+        );
+      }
+      const matchesLeague = selectedLeague === 'TODAS' || (s.folder || 'General / Mercado') === selectedLeague;
+      const matchesTeam = selectedTeamFolder === 'TODOS' || (s.teamFolder || '') === selectedTeamFolder;
+      return matchesLeague && matchesTeam;
+    })
+    .sort((a, b) => (scoutSortAlpha ? a.name.localeCompare(b.name, 'es') : b.id - a.id));
 
   const filteredFreeNotes = freeNotes.filter((n) => {
     const matchesNb = selectedNotebook === 'TODOS' || n.notebook === selectedNotebook;
@@ -839,7 +921,7 @@ ${rawScoutPaste}`;
                 PRO COACH
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">Pizarra · IA Propia · Scouting · Apuntes</p>
+            <p className="text-[11px] text-slate-400">Pizarra · Gemini 3 · Scouting · Apuntes</p>
           </div>
         </div>
         <button
@@ -851,18 +933,18 @@ ${rawScoutPaste}`;
         </button>
       </header>
 
-      {/* MODAL CONFIGURACIÓN MOTOR IA */}
+      {/* MODAL CONFIGURACIÓN MOTOR IA (GEMINI 3) */}
       {showSettings && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#111827] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4">
             <div className="flex justify-between items-center">
-              <h2 className="font-bold text-white text-sm">Configuración del Motor IA</h2>
+              <h2 className="font-bold text-white text-sm">Configuración del Motor IA (Gemini 3)</h2>
               <button onClick={() => setShowSettings(false)} className="text-slate-400 text-xs px-2 py-1">
                 Cerrar ✕
               </button>
             </div>
             <div>
-              <label className="text-xs text-slate-400 block mb-1">Clave API de Google Gemini (AI Studio)</label>
+              <label className="text-xs text-slate-400 block mb-1">Clave API de Google AI Studio</label>
               <input
                 type="password"
                 value={geminiKey}
@@ -872,20 +954,28 @@ ${rawScoutPaste}`;
               />
             </div>
             <div>
-              <label className="text-xs text-slate-400 block mb-1">Potencia de Razonamiento</label>
+              <label className="text-xs text-slate-400 block mb-1">Modelo de Razonamiento</label>
               <select
                 value={aiModel}
-                onChange={(e) => setAiModel(e.target.value as any)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-emerald-400 font-bold"
+                onChange={(e) => setAiModel(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-emerald-400 font-bold mb-2"
               >
-                <option value="gemini-3.5-flash">⚡ Gemini 2.5 Flash (Rápido · Uso Diario Ilimitado)</option>
-                <option value="gemini-3.5-pro">🧠 Gemini 2.5 Pro (Análisis Táctico Profundo)</option>
+                <option value="gemini-3-flash-preview">⚡ Gemini 3 Flash (Rápido · Recomendado)</option>
+                <option value="gemini-3-pro-preview">🧠 Gemini 3 Pro (Análisis Táctico Máximo)</option>
+                <option value="gemini-2.5-flash">⚙️ Gemini 2.5 Flash (Respaldo Estable)</option>
               </select>
+              <input
+                type="text"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder="ID exacto del modelo..."
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-400"
+              />
             </div>
             <button
               onClick={() => {
                 localStorage.setItem('tp_gemini_key', geminiKey.trim());
-                localStorage.setItem('tp_ai_model', aiModel);
+                localStorage.setItem('tp_ai_model', aiModel.trim());
                 setShowSettings(false);
               }}
               className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
@@ -1214,7 +1304,7 @@ ${rawScoutPaste}`;
           <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
             {chatHistory.length === 0 ? (
               <div className="bg-[#111827] border border-slate-800 rounded-2xl p-5 text-xs text-slate-300 space-y-2 leading-relaxed">
-                <p className="font-bold text-emerald-400">Tu cuerpo técnico IA está operativo.</p>
+                <p className="font-bold text-emerald-400">Tu cuerpo técnico IA está operativo con {aiModel}.</p>
                 <p>
                   Pulsa <strong>🧬 Entrenar ADN IA</strong> arriba si quieres moldear cómo piensa, qué estilo prioriza o cómo te exige. Todo lo que guardes en{' '}
                   <strong>Modelo</strong>, <strong>Scouting</strong> y <strong>Apuntes</strong> pasa a formar parte de su memoria automáticamente.
@@ -1277,16 +1367,26 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 3: SCOUTING POR CARPETAS + RADAR DE JUGADORES REALES IA
+          PESTAÑA 3: SCOUTING JERÁRQUICO (LIGA -> EQUIPOS -> JUGADORES)
       ====================================================================== */}
       {activeTab === 'scouting' && (
-        <main className="p-4 space-y-4">
+        <main className="p-4 space-y-3.5">
+          {/* Cabecera y Botones Principales */}
           <div className="flex justify-between items-center gap-2">
             <div>
-              <h2 className="font-bold text-white text-base">Scouting por Carpetas</h2>
-              <p className="text-xs text-slate-400">Organiza ligas, promesas y descubre talento real con IA</p>
+              <h2 className="font-bold text-white text-base">Scouting · Ligas y Equipos</h2>
+              <p className="text-xs text-slate-400">Jerarquía por carpetas, orden A-Z y Radar IA</p>
             </div>
             <div className="flex gap-1.5">
+              <button
+                onClick={() => setScoutSortAlpha(!scoutSortAlpha)}
+                title="Ordenar carpetas y jugadores alfabéticamente"
+                className={`px-2.5 py-2 rounded-xl font-bold text-xs border ${
+                  scoutSortAlpha ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-[#111827] border-slate-700 text-slate-400'
+                }`}
+              >
+                {scoutSortAlpha ? 'A-Z ↓' : 'Orden'}
+              </button>
               <button
                 onClick={() => setScoutPanel(scoutPanel === 'AI_RADAR' ? 'NONE' : 'AI_RADAR')}
                 className={`px-3 py-2 rounded-xl font-bold text-xs ${
@@ -1306,55 +1406,155 @@ ${rawScoutPaste}`;
             </div>
           </div>
 
-          {/* NAVEGADOR DE CARPETAS DE SCOUTING */}
+          {/* BUSCADOR INSTANTÁNEO DE JUGADORES, EQUIPOS Y CARPETAS */}
+          <div className="relative">
+            <input
+              type="text"
+              value={scoutSearch}
+              onChange={(e) => setScoutSearch(e.target.value)}
+              placeholder="🔎 Buscar jugador, equipo, rol o carpeta (ej. Real Madrid, pivote...)"
+              className="w-full bg-[#111827] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+            />
+            {scoutSearch && (
+              <button
+                onClick={() => setScoutSearch('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {/* Accesos directos a carpetas/equipos encontrados si hay búsqueda */}
+          {qScout && matchingFoldersAndTeams.length > 0 && (
+            <div className="flex gap-1.5 overflow-x-auto pb-1 text-[11px]">
+              {matchingFoldersAndTeams.map((m, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => {
+                    setSelectedLeague(m.league);
+                    setSelectedTeamFolder(m.team || 'TODOS');
+                    setScoutSearch('');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 shrink-0 font-semibold"
+                >
+                  📂 Ir a {m.league} {m.team ? `> ${m.team}` : ''}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* NIVEL 1: CARPETAS DE LIGA / CATEGORÍA */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold">
               <button
-                onClick={() => setSelectedScoutFolder('TODAS')}
+                onClick={() => {
+                  setSelectedLeague('TODAS');
+                  setSelectedTeamFolder('TODOS');
+                }}
                 className={`px-3 py-1.5 rounded-lg shrink-0 ${
-                  selectedScoutFolder === 'TODAS' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+                  selectedLeague === 'TODAS' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
                 }`}
               >
                 📁 Todas ({scouts.length})
               </button>
-              {scoutFolders.map((folder) => {
-                const count = scouts.filter((s) => (s.folder || 'General / Mercado') === folder).length;
+              {displayedLeagues.map((node) => {
+                const count = scouts.filter((s) => (s.folder || 'General / Mercado') === node.name).length;
                 return (
                   <button
-                    key={folder}
+                    key={node.name}
                     onClick={() => {
-                      setSelectedScoutFolder(folder);
-                      setScFolder(folder);
-                      setAiScoutTargetFolder(folder);
+                      setSelectedLeague(node.name);
+                      setSelectedTeamFolder('TODOS');
+                      setScLeague(node.name);
+                      setScTeamFolder('');
+                      setAiScoutTargetLeague(node.name);
+                      setAiScoutTargetTeam('');
                     }}
                     className={`px-3 py-1.5 rounded-lg shrink-0 ${
-                      selectedScoutFolder === folder
+                      selectedLeague === node.name
                         ? 'bg-emerald-500 text-slate-950 font-bold'
                         : 'bg-[#111827] border border-slate-800 text-slate-300'
                     }`}
                   >
-                    📂 {folder} ({count})
+                    📂 {node.name} ({count})
                   </button>
                 );
               })}
               <button
-                onClick={() => setShowNewFolderInput(!showNewFolderInput)}
+                onClick={() => setFolderCreatorMode(folderCreatorMode === 'LEAGUE' ? 'NONE' : 'LEAGUE')}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-emerald-400 font-bold shrink-0"
               >
-                + Carpeta
+                + Liga
               </button>
             </div>
 
-            {showNewFolderInput && (
-              <div className="flex gap-2 bg-[#111827] border border-slate-800 p-2.5 rounded-xl">
+            {/* NIVEL 2: SUBCARPETAS DE EQUIPOS DENTRO DE LA LIGA SELECCIONADA */}
+            {selectedLeague !== 'TODAS' && (
+              <div className="bg-[#111827]/70 border border-slate-800/80 rounded-xl p-2.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase text-slate-400">
+                    Equipos dentro de {selectedLeague}
+                  </span>
+                  <button
+                    onClick={() => setFolderCreatorMode(folderCreatorMode === 'TEAM' ? 'NONE' : 'TEAM')}
+                    className="text-[11px] font-bold text-sky-400"
+                  >
+                    + Añadir Equipo
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px] font-semibold">
+                  <button
+                    onClick={() => setSelectedTeamFolder('TODOS')}
+                    className={`px-2.5 py-1 rounded-lg shrink-0 ${
+                      selectedTeamFolder === 'TODOS' ? 'bg-sky-400 text-slate-950 font-bold' : 'bg-slate-900 text-slate-300 border border-slate-800'
+                    }`}
+                  >
+                    Todos los equipos
+                  </button>
+                  {displayedTeams.map((teamName) => {
+                    const tCount = scouts.filter(
+                      (s) => (s.folder || 'General / Mercado') === selectedLeague && s.teamFolder === teamName
+                    ).length;
+                    return (
+                      <button
+                        key={teamName}
+                        onClick={() => {
+                          setSelectedTeamFolder(teamName);
+                          setScTeamFolder(teamName);
+                          setAiScoutTargetTeam(teamName);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg shrink-0 ${
+                          selectedTeamFolder === teamName
+                            ? 'bg-sky-400 text-slate-950 font-bold'
+                            : 'bg-slate-900 text-slate-300 border border-slate-800'
+                        }`}
+                      >
+                        🛡️ {teamName} ({tCount})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Input para crear Liga o Subcarpeta de Equipo */}
+            {folderCreatorMode !== 'NONE' && (
+              <div className="flex gap-2 bg-[#111827] border border-emerald-500/40 p-2.5 rounded-xl">
                 <input
                   type="text"
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="Nombre carpeta (ej. Segunda División / Promesas Sub-20)..."
+                  value={newFolderInput}
+                  onChange={(e) => setNewFolderInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleCreateLeagueOrTeam()}
+                  placeholder={
+                    folderCreatorMode === 'LEAGUE'
+                      ? 'Nombre de nueva carpeta de liga/categoría...'
+                      : `Nombre del equipo dentro de ${selectedLeague}...`
+                  }
                   className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white"
                 />
-                <button onClick={createScoutFolder} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">
+                <button onClick={handleCreateLeagueOrTeam} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">
                   Crear
                 </button>
               </div>
@@ -1367,7 +1567,7 @@ ${rawScoutPaste}`;
               <div>
                 <h3 className="text-xs font-bold text-sky-400 uppercase">🔭 Buscador de Jugadores Reales con IA</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Describe el perfil, liga o categoría que no conoces y la IA te propondrá futbolistas reales listos para archivar en tus carpetas.
+                  Pide jugadores de cualquier liga, equipo o perfil y guárdalos directamente en su carpeta correspondiente.
                 </p>
               </div>
 
@@ -1375,33 +1575,56 @@ ${rawScoutPaste}`;
                 rows={2}
                 value={aiScoutQuery}
                 onChange={(e) => setAiScoutQuery(e.target.value)}
-                placeholder="Ej. 4 pivotes sub-22 de Segunda División española o ligas europeas medias con buen primer pase bajo presión..."
+                placeholder="Ej. 4 jugadores clave o promesas de la plantilla del Real Madrid / Real Sociedad..."
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
               />
 
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400 shrink-0">Guardar en:</span>
-                <select
-                  value={aiScoutTargetFolder}
-                  onChange={(e) => setAiScoutTargetFolder(e.target.value)}
-                  className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-emerald-400 font-bold"
-                >
-                  {scoutFolders.map((f) => (
-                    <option key={f} value={f}>
-                      📂 {f}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={searchRealPlayersWithAi}
-                  disabled={aiScoutLoading}
-                  className="px-4 py-2 rounded-xl bg-sky-400 text-slate-950 font-bold text-xs shrink-0"
-                >
-                  {aiScoutLoading ? 'Buscando...' : 'Buscar Talento'}
-                </button>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Carpeta Liga:</label>
+                  <select
+                    value={aiScoutTargetLeague}
+                    onChange={(e) => {
+                      setAiScoutTargetLeague(e.target.value);
+                      setAiScoutTargetTeam('');
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-emerald-400 font-bold"
+                  >
+                    {displayedLeagues.map((node) => (
+                      <option key={node.name} value={node.name}>
+                        📂 {node.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Subcarpeta Equipo (Opcional):</label>
+                  <select
+                    value={aiScoutTargetTeam}
+                    onChange={(e) => setAiScoutTargetTeam(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-sky-400 font-bold"
+                  >
+                    <option value="">-- Raíz de la liga --</option>
+                    {(scoutTree.find((n) => n.name === aiScoutTargetLeague)?.teams || [])
+                      .slice()
+                      .sort((a, b) => a.localeCompare(b, 'es'))
+                      .map((t) => (
+                        <option key={t} value={t}>
+                          🛡️ {t}
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
 
-              {/* Resultados de Jugadores Reales propuestos por la IA */}
+              <button
+                onClick={searchRealPlayersWithAi}
+                disabled={aiScoutLoading}
+                className="w-full py-2.5 rounded-xl bg-sky-400 text-slate-950 font-bold text-xs"
+              >
+                {aiScoutLoading ? 'Analizando mercado...' : 'Buscar Jugadores Reales'}
+              </button>
+
               {aiCandidates.length > 0 && (
                 <div className="space-y-2.5 pt-2">
                   {aiCandidates.map((c, idx) => (
@@ -1418,7 +1641,7 @@ ${rawScoutPaste}`;
                           onClick={() => addAiCandidateToFolder(c)}
                           className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] shrink-0"
                         >
-                          + Guardar en Carpeta
+                          + Archivar
                         </button>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">{c.report}</p>
@@ -1450,19 +1673,42 @@ ${rawScoutPaste}`;
                 </button>
               </div>
 
-              <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Carpeta de destino</label>
-                <select
-                  value={scFolder}
-                  onChange={(e) => setScFolder(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold"
-                >
-                  {scoutFolders.map((f) => (
-                    <option key={f} value={f}>
-                      📂 {f}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Carpeta Liga</label>
+                  <select
+                    value={scLeague}
+                    onChange={(e) => {
+                      setScLeague(e.target.value);
+                      setScTeamFolder('');
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-emerald-400 font-bold"
+                  >
+                    {displayedLeagues.map((node) => (
+                      <option key={node.name} value={node.name}>
+                        📂 {node.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Subcarpeta Equipo</label>
+                  <select
+                    value={scTeamFolder}
+                    onChange={(e) => setScTeamFolder(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-sky-400 font-bold"
+                  >
+                    <option value="">-- Raíz de la liga --</option>
+                    {(scoutTree.find((n) => n.name === scLeague)?.teams || [])
+                      .slice()
+                      .sort((a, b) => a.localeCompare(b, 'es'))
+                      .map((t) => (
+                        <option key={t} value={t}>
+                          🛡️ {t}
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1477,7 +1723,7 @@ ${rawScoutPaste}`;
                   type="text"
                   value={scClub}
                   onChange={(e) => setScClub(e.target.value)}
-                  placeholder="Equipo / Liga"
+                  placeholder="Club actual"
                   className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
                 />
                 <input
@@ -1551,18 +1797,18 @@ ${rawScoutPaste}`;
               />
 
               <button onClick={saveScoutPlayer} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
-                Guardar en Carpeta
+                Guardar Jugador
               </button>
             </div>
           )}
 
-          {/* LISTADO DE JUGADORES EN LA CARPETA ACTIVA */}
+          {/* LISTADO DE JUGADORES FILTRADOS Y ORDENADOS */}
           <div className="space-y-3">
             {filteredScouts.length === 0 ? (
               <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400 space-y-1">
-                <p>No hay jugadores en esta carpeta todavía.</p>
+                <p>No hay jugadores que coincidan con este filtro.</p>
                 <p>
-                  Usa <strong>🔍 Radar IA</strong> para descubrir jugadores reales o pulsa <strong>+ Ficha</strong>.
+                  Usa <strong>🔍 Radar IA</strong> para buscar futbolistas reales o pulsa <strong>+ Ficha</strong>.
                 </p>
               </div>
             ) : (
@@ -1572,6 +1818,16 @@ ${rawScoutPaste}`;
                   <div key={s.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
                     <div className="flex justify-between items-start gap-2">
                       <div>
+                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-emerald-300">
+                            📂 {s.folder || 'General'}
+                          </span>
+                          {s.teamFolder && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                              🛡️ {s.teamFolder}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-bold text-base text-white">{s.name}</h3>
                           <span className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-black text-xs">{avg}</span>
@@ -1581,23 +1837,9 @@ ${rawScoutPaste}`;
                         </p>
                         <p className="text-xs font-bold text-emerald-400 mt-0.5">{s.role}</p>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          value={s.folder || 'General / Mercado'}
-                          onChange={(e) => moveScoutToFolder(s.id, e.target.value)}
-                          title="Mover a otra carpeta"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[10px] text-slate-300 max-w-[115px]"
-                        >
-                          {scoutFolders.map((f) => (
-                            <option key={f} value={f}>
-                              📂 {f}
-                            </option>
-                          ))}
-                        </select>
-                        <button onClick={() => deleteScout(s.id)} className="text-slate-500 hover:text-rose-400 text-xs p-1">
-                          🗑️
-                        </button>
-                      </div>
+                      <button onClick={() => deleteScout(s.id)} className="text-slate-500 hover:text-rose-400 text-xs p-1">
+                        🗑️
+                      </button>
                     </div>
 
                     <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
@@ -1741,7 +1983,6 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* Selector de Cuadernos */}
           <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs font-semibold">
             <button
               onClick={() => setSelectedNotebook('TODOS')}
@@ -1770,7 +2011,6 @@ ${rawScoutPaste}`;
             })}
           </div>
 
-          {/* Editor de Nota / Apunte */}
           <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
             <div className="flex justify-between items-center">
               <span className="text-xs font-bold text-emerald-400">
@@ -1826,7 +2066,6 @@ ${rawScoutPaste}`;
             </button>
           </div>
 
-          {/* Buscador dentro de apuntes */}
           <input
             type="text"
             value={noteSearch}
@@ -1835,7 +2074,6 @@ ${rawScoutPaste}`;
             className="w-full bg-[#111827] border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"
           />
 
-          {/* Listado de Apuntes */}
           <div className="space-y-3">
             {filteredFreeNotes.length === 0 ? (
               <div className="bg-[#111827] border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">
