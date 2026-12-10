@@ -179,7 +179,6 @@ export default function App() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Helper para formatear fechas YYYY-MM-DD en hora local
   const getFormattedDate = (offsetDays: number) => {
     const d = new Date();
     d.setDate(d.getDate() + offsetDays);
@@ -213,7 +212,6 @@ export default function App() {
     });
   };
 
-  // --- CARGA DE PARTIDOS POR FECHA (EN VIVO / AYER / HOY / MAÑANA) ---
   const fetchMatchesByMode = async (mode: 'live' | 'yesterday' | 'today' | 'tomorrow' = dateFilter) => {
     setDateFilter(mode);
     setLeagueFilter('TODAS');
@@ -248,7 +246,6 @@ export default function App() {
       }
 
       if (data.response && data.response.length > 0) {
-        // Priorizar ligas conocidas primero y limitar a 80 partidos para fluidez
         const priorityCountries = ['Spain', 'England', 'Italy', 'Germany', 'France', 'World', 'Europe'];
         const sorted = [...data.response].sort((a, b) => {
           const aPrio = priorityCountries.includes(a.league.country) ? 0 : 1;
@@ -271,7 +268,6 @@ export default function App() {
     }
   };
 
-  // --- BÚSQUEDA GLOBAL DE EQUIPO (ÚLTIMOS 5 + PRÓXIMOS 5 PARTIDOS) ---
   const searchTeamGlobally = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const query = searchQuery.trim();
@@ -322,7 +318,6 @@ export default function App() {
     }
   };
 
-  // Cargar estadísticas y alineaciones al abrir un partido
   const openMatchDetail = async (match: Match) => {
     setSelectedMatch(match);
     setActiveTab('match');
@@ -377,7 +372,6 @@ export default function App() {
     }
   };
 
-  // --- CEREBRO IA GLOBAL (GEMINI API) ---
   const askTacticalAI = async (promptText: string, focusMatch?: Match) => {
     if (!promptText.trim()) return;
 
@@ -540,25 +534,25 @@ Reglas de respuesta:
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col max-w-md mx-auto border-x border-slate-800/80 shadow-2xl relative">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#070B14] text-slate-100 flex flex-col max-w-md mx-auto border-x border-slate-800/80 shadow-2xl relative">
       {/* --- HEADER SUPERIOR --- */}
-      <header className="sticky top-0 z-30 bg-[#0B1120]/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-            <Shield className="w-5 h-5 text-white" />
+      <header className="sticky top-0 z-30 bg-[#0B1120]/90 backdrop-blur-md border-b border-slate-800 px-3.5 py-2.5 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-500/20 shrink-0">
+            <Shield className="w-4 h-4 text-white" />
           </div>
           <div>
-            <h1 className="font-extrabold text-base tracking-tight leading-none flex items-center gap-1.5">
+            <h1 className="font-extrabold text-sm tracking-tight leading-none flex items-center gap-1">
               TACTICA<span className="text-emerald-400">PRO</span>
-              <span className="text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+              <span className="text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1 py-0.5 rounded">
                 UEFA AI
               </span>
             </h1>
-            <p className="text-[11px] text-slate-400 mt-0.5">Centro de Análisis & Metodología</p>
+            <p className="text-[10px] text-slate-400 mt-0.5">Centro de Análisis & Metodología</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             onClick={() => fetchMatchesByMode(dateFilter)}
             disabled={loadingMatches}
@@ -642,14 +636,14 @@ Reglas de respuesta:
       )}
 
       {/* --- CONTENIDO PRINCIPAL --- */}
-      <main className="flex-1 overflow-y-auto pb-24 px-4 pt-3 space-y-3.5">
+      <main className="flex-1 overflow-y-auto pb-24 px-3.5 pt-3 space-y-3">
         {/* ================= PESTAÑA 1: DIRECTO & JORNADAS ================= */}
         {activeTab === 'live' && (
           <>
             <div className="flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-2 text-[11px]">
-              <span className="flex items-center gap-1.5 text-slate-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                {apiStatusMsg || (useDemoData ? 'Modo Simulación Táctica' : 'Conectado')}
+              <span className="flex items-center gap-1.5 text-slate-300 truncate max-w-[60%]">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="truncate">{apiStatusMsg || (useDemoData ? 'Modo Simulación' : 'Conectado')}</span>
               </span>
               <button
                 onClick={() =>
@@ -657,16 +651,16 @@ Reglas de respuesta:
                     'Hazme un informe ejecutivo cruzando los partidos cargados ahora mismo: qué tendencias tácticas ves, resultados destacados y claves para los próximos encuentros.'
                   )
                 }
-                className="text-emerald-400 font-semibold flex items-center gap-1 hover:underline"
+                className="text-emerald-400 font-semibold flex items-center gap-1 hover:underline shrink-0"
               >
                 <Sparkles className="w-3 h-3" /> Analizar Jornada
               </button>
             </div>
 
             {/* Selector de Fecha: En Vivo / Ayer / Hoy / Mañana */}
-            <div className="grid grid-cols-4 gap-1.5 bg-[#0F172A] p-1 rounded-xl border border-slate-800">
+            <div className="grid grid-cols-4 gap-1 bg-[#0F172A] p-1 rounded-xl border border-slate-800">
               {[
-                { id: 'live', label: '🔴 En Vivo' },
+                { id: 'live', label: '🔴 Vivo' },
                 { id: 'yesterday', label: 'Ayer' },
                 { id: 'today', label: 'Hoy' },
                 { id: 'tomorrow', label: 'Mañana' }
@@ -693,14 +687,14 @@ Reglas de respuesta:
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filtrar o buscar equipo (ej. Real Madrid)..."
+                  placeholder="Filtrar o buscar equipo..."
                   className="w-full bg-[#0F172A] border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-emerald-500 outline-none"
                 />
               </div>
               {!useDemoData && searchQuery.trim().length >= 3 && (
                 <button
                   type="submit"
-                  className="px-3 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 rounded-xl text-[11px] font-bold hover:bg-emerald-500/30 transition whitespace-nowrap"
+                  className="px-2.5 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 rounded-xl text-[11px] font-bold hover:bg-emerald-500/30 transition whitespace-nowrap"
                 >
                   Buscar Club
                 </button>
@@ -713,7 +707,7 @@ Reglas de respuesta:
                 <button
                   key={lg}
                   onClick={() => setLeagueFilter(lg)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
                     leagueFilter === lg
                       ? 'bg-emerald-500 text-slate-950'
                       : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
@@ -738,10 +732,10 @@ Reglas de respuesta:
                   <div
                     key={match.id}
                     onClick={() => openMatchDetail(match)}
-                    className="bg-[#0F172A] hover:bg-slate-800/80 border border-slate-800/90 rounded-2xl p-3.5 transition cursor-pointer active:scale-[0.99]"
+                    className="bg-[#0F172A] hover:bg-slate-800/80 border border-slate-800/90 rounded-2xl p-3 transition cursor-pointer active:scale-[0.99]"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2.5">
-                      <span className="flex items-center gap-1.5 font-medium text-slate-300 truncate max-w-[62%]">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
+                      <span className="flex items-center gap-1.5 font-medium text-slate-300 truncate max-w-[60%]">
                         <Trophy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         <span className="truncate">{match.league}</span>
                       </span>
@@ -749,23 +743,23 @@ Reglas de respuesta:
                     </div>
 
                     <div className="flex items-center justify-between">
-                      <div className="space-y-1.5 flex-1">
-                        <div className="flex items-center justify-between pr-3">
-                          <span className="font-bold text-sm text-white">{match.homeTeam}</span>
-                          <span className="font-extrabold text-base text-emerald-400">
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="flex items-center justify-between pr-2.5 gap-2">
+                          <span className="font-bold text-xs text-white truncate">{match.homeTeam}</span>
+                          <span className="font-extrabold text-sm text-emerald-400 shrink-0">
                             {match.homeGoals !== null ? match.homeGoals : '-'}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between pr-3">
-                          <span className="font-bold text-sm text-white">{match.awayTeam}</span>
-                          <span className="font-extrabold text-base text-emerald-400">
+                        <div className="flex items-center justify-between pr-2.5 gap-2">
+                          <span className="font-bold text-xs text-white truncate">{match.awayTeam}</span>
+                          <span className="font-extrabold text-sm text-emerald-400 shrink-0">
                             {match.awayGoals !== null ? match.awayGoals : '-'}
                           </span>
                         </div>
                       </div>
 
-                      <div className="pl-3 border-l border-slate-800 flex flex-col items-center justify-center text-emerald-400">
-                        <ChevronRight className="w-5 h-5" />
+                      <div className="pl-2.5 border-l border-slate-800 flex flex-col items-center justify-center text-emerald-400 shrink-0">
+                        <ChevronRight className="w-4 h-4" />
                         <span className="text-[9px] font-bold uppercase mt-0.5">Pizarra</span>
                       </div>
                     </div>
@@ -778,9 +772,9 @@ Reglas de respuesta:
 
         {/* ================= PESTAÑA 2: MATCH CENTER & MAPA TÁCTICO ================= */}
         {activeTab === 'match' && (
-          <div className="space-y-4">
-            <div className="bg-gradient-to-b from-[#131C31] to-[#0B1120] border border-slate-800 rounded-2xl p-4 text-center relative overflow-hidden">
-              <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">
+          <div className="space-y-3.5">
+            <div className="bg-gradient-to-b from-[#131C31] to-[#0B1120] border border-slate-800 rounded-2xl p-3.5 text-center relative overflow-hidden">
+              <span className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">
                 {selectedMatch.league} •{' '}
                 {selectedMatch.elapsed
                   ? `Minuto ${selectedMatch.elapsed}'`
@@ -790,27 +784,27 @@ Reglas de respuesta:
               </span>
 
               <div className="flex items-center justify-between mt-3">
-                <div className="flex-1">
-                  <div className="w-11 h-11 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-sm text-emerald-400 mb-1.5">
+                <div className="flex-1 min-w-0">
+                  <div className="w-10 h-10 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-xs text-emerald-400 mb-1">
                     {selectedMatch.homeTeam.substring(0, 3).toUpperCase()}
                   </div>
-                  <p className="font-bold text-xs text-white leading-tight">{selectedMatch.homeTeam}</p>
+                  <p className="font-bold text-xs text-white leading-tight truncate px-1">{selectedMatch.homeTeam}</p>
                   <span className="text-[10px] text-slate-400">{selectedMatch.formationHome || 'Sistema base'}</span>
                 </div>
 
-                <div className="px-4">
-                  <div className="text-3xl font-black tracking-tight text-white">
+                <div className="px-2 shrink-0">
+                  <div className="text-2xl font-black tracking-tight text-white">
                     {selectedMatch.homeGoals !== null ? selectedMatch.homeGoals : '-'}{' '}
                     <span className="text-slate-600">-</span>{' '}
                     {selectedMatch.awayGoals !== null ? selectedMatch.awayGoals : '-'}
                   </div>
                 </div>
 
-                <div className="flex-1">
-                  <div className="w-11 h-11 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-sm text-sky-400 mb-1.5">
+                <div className="flex-1 min-w-0">
+                  <div className="w-10 h-10 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-xs text-sky-400 mb-1">
                     {selectedMatch.awayTeam.substring(0, 3).toUpperCase()}
                   </div>
-                  <p className="font-bold text-xs text-white leading-tight">{selectedMatch.awayTeam}</p>
+                  <p className="font-bold text-xs text-white leading-tight truncate px-1">{selectedMatch.awayTeam}</p>
                   <span className="text-[10px] text-slate-400">{selectedMatch.formationAway || 'Sistema base'}</span>
                 </div>
               </div>
@@ -824,7 +818,7 @@ Reglas de respuesta:
                     selectedMatch
                   )
                 }
-                className="mt-4 w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.98]"
+                className="mt-3.5 w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.98]"
               >
                 <Brain className="w-4 h-4" />{' '}
                 {NOT_STARTED_STATUSES.includes(selectedMatch.status)
@@ -834,15 +828,15 @@ Reglas de respuesta:
             </div>
 
             {/* Mapa de Calor / Carriles de Influencia Táctica */}
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                  <Flame className="w-4 h-4 text-orange-400" /> Mapa de Calor & Carriles de Ataque
+            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between mb-2.5">
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5 text-orange-400" /> Carriles de Ataque
                 </h3>
                 <span className="text-[10px] text-slate-400">Territorio: {selectedMatch.zones?.homeTerritorial || 50}%</span>
               </div>
 
-              <div className="relative h-44 rounded-xl bg-emerald-950/60 border-2 border-emerald-700/50 overflow-hidden flex flex-col justify-between p-2">
+              <div className="relative h-40 rounded-xl bg-emerald-950/60 border-2 border-emerald-700/50 overflow-hidden flex flex-col justify-between p-2">
                 <div className="absolute inset-y-0 left-1/2 w-0.5 bg-emerald-600/30" />
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-emerald-600/30" />
                 <div className="absolute inset-y-6 left-0 w-8 border-r border-y border-emerald-600/30" />
@@ -889,13 +883,13 @@ Reglas de respuesta:
             </div>
 
             {/* Estadísticas Avanzadas */}
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-4 space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                <Crosshair className="w-4 h-4 text-sky-400" /> Métricas Técnico-Tácticas
+            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5 text-sky-400" /> Métricas Técnico-Tácticas
               </h3>
 
               {selectedMatch.stats.length === 0 ? (
-                <p className="text-xs text-slate-400 py-4 text-center">
+                <p className="text-xs text-slate-400 py-3 text-center">
                   {NOT_STARTED_STATUSES.includes(selectedMatch.status)
                     ? 'Las estadísticas en vivo aparecerán cuando comience el encuentro.'
                     : 'No hay desglose estadístico disponible para esta competición.'}
@@ -930,7 +924,7 @@ Reglas de respuesta:
 
         {/* ================= PESTAÑA 3: COPILOTO IA GLOBAL ================= */}
         {activeTab === 'ai' && (
-          <div className="flex flex-col h-[calc(100vh-155px)]">
+          <div className="flex flex-col h-[calc(100vh-150px)]">
             <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2">
               {[
                 '¿Qué ajustes harías al descanso?',
@@ -1014,16 +1008,16 @@ Reglas de respuesta:
         {/* ================= PESTAÑA 4: CUADERNO DE ENTRENADOR ================= */}
         {activeTab === 'notes' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-white">Cuaderno Digital de Entrenador</h2>
-                <p className="text-[11px] text-slate-400">Apuntes tácticos, modelos de juego y resúmenes</p>
+                <h2 className="text-sm font-bold text-white">Cuaderno Digital</h2>
+                <p className="text-[11px] text-slate-400">Apuntes tácticos y modelos de juego</p>
               </div>
               <button
                 onClick={() => setShowNoteForm(!showNoteForm)}
-                className="px-3 py-1.5 bg-emerald-500 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1"
+                className="px-2.5 py-1.5 bg-emerald-500 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shrink-0"
               >
-                <Plus className="w-4 h-4" /> Nuevo Apunte
+                <Plus className="w-4 h-4" /> Apunte
               </button>
             </div>
 
@@ -1033,7 +1027,7 @@ Reglas de respuesta:
                   type="text"
                   value={newNoteTitle}
                   onChange={(e) => setNewNoteTitle(e.target.value)}
-                  placeholder="Título (ej. Salida de balón contra presión de 2 puntas)"
+                  placeholder="Título (ej. Salida de balón contra 2 puntas)"
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-500"
                 />
                 <select
@@ -1084,46 +1078,46 @@ Reglas de respuesta:
         )}
       </main>
 
-      {/* --- BARRA DE NAVEGACIÓN INFERIOR --- */}
-      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0B1120]/95 backdrop-blur-lg border-t border-slate-800 px-2 py-2 flex justify-around items-center z-40">
+      {/* --- BARRA DE NAVEGACIÓN INFERIOR (4 COLUMNAS FIJAS EN VERTICAL) --- */}
+      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0B1120]/95 backdrop-blur-lg border-t border-slate-800 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 z-40">
         <button
           onClick={() => setActiveTab('live')}
-          className={`flex flex-col items-center gap-1 px-3 py-1 rounded-xl transition ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
             activeTab === 'live' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
-          <Activity className="w-5 h-5" />
-          <span className="text-[10px] font-semibold">Directo</span>
+          <Activity className="w-4 h-4" />
+          <span className="text-[10px] font-semibold tracking-tight">Directo</span>
         </button>
 
         <button
           onClick={() => setActiveTab('match')}
-          className={`flex flex-col items-center gap-1 px-3 py-1 rounded-xl transition ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
             activeTab === 'match' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
-          <Crosshair className="w-5 h-5" />
-          <span className="text-[10px] font-semibold">Pizarra</span>
+          <Crosshair className="w-4 h-4" />
+          <span className="text-[10px] font-semibold tracking-tight">Pizarra</span>
         </button>
 
         <button
           onClick={() => setActiveTab('ai')}
-          className={`flex flex-col items-center gap-1 px-3 py-1 rounded-xl transition ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
             activeTab === 'ai' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
-          <Brain className="w-5 h-5" />
-          <span className="text-[10px] font-semibold">Copiloto IA</span>
+          <Brain className="w-4 h-4" />
+          <span className="text-[10px] font-semibold tracking-tight">Copiloto</span>
         </button>
 
         <button
           onClick={() => setActiveTab('notes')}
-          className={`flex flex-col items-center gap-1 px-3 py-1 rounded-xl transition ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
             activeTab === 'notes' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
-          <BookOpen className="w-5 h-5" />
-          <span className="text-[10px] font-semibold">Cuaderno</span>
+          <BookOpen className="w-4 h-4" />
+          <span className="text-[10px] font-semibold tracking-tight">Cuaderno</span>
         </button>
       </nav>
     </div>
