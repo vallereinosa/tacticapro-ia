@@ -1079,48 +1079,59 @@ Reglas de respuesta:
       </main>
 
       {/* --- BARRA DE NAVEGACIÓN INFERIOR (4 COLUMNAS FIJAS EN VERTICAL) --- */}
-      <nav style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
-           className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0B1120]/95 backdrop-blur-lg border-t border-slate-800 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 z-40">
-        <button
-          onClick={() => setActiveTab('live')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            activeTab === 'live' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
-          }`}
-        >
-          <Activity className="w-4 h-4" />
-          <span className="text-[10px] font-semibold tracking-tight">Directo</span>
-        </button>
+  <nav
+    style={{
+      position: 'fixed',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      width: '100%',
+      maxWidth: '448px',
+      margin: '0 auto',
+      display: 'grid',
+      gridTemplateColumns: 'repeat(4, 1fr)',
+      backgroundColor: '#0B1120',
+      borderTop: '1px solid #1e293b',
+      padding: '8px 4px 12px 4px',
+      zIndex: 50
+    }}
+  >
+    <button
+      onClick={() => setActiveTab('live')}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
+      className={activeTab === 'live' ? 'text-emerald-400' : 'text-slate-400'}
+    >
+      <Activity className="w-4 h-4" />
+      <span style={{ fontSize: '10px', fontWeight: 600 }}>Directo</span>
+    </button>
 
-        <button
-          onClick={() => setActiveTab('match')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            activeTab === 'match' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
-          }`}
-        >
-          <Crosshair className="w-4 h-4" />
-          <span className="text-[10px] font-semibold tracking-tight">Pizarra</span>
-        </button>
+    <button
+      onClick={() => setActiveTab('match')}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
+      className={activeTab === 'match' ? 'text-emerald-400' : 'text-slate-400'}
+    >
+      <Crosshair className="w-4 h-4" />
+      <span style={{ fontSize: '10px', fontWeight: 600 }}>Pizarra</span>
+    </button>
 
-        <button
-          onClick={() => setActiveTab('ai')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            activeTab === 'ai' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
-          }`}
-        >
-          <Brain className="w-4 h-4" />
-          <span className="text-[10px] font-semibold tracking-tight">Copiloto</span>
-        </button>
+    <button
+      onClick={() => setActiveTab('ai')}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
+      className={activeTab === 'ai' ? 'text-emerald-400' : 'text-slate-400'}
+    >
+      <Brain className="w-4 h-4" />
+      <span style={{ fontSize: '10px', fontWeight: 600 }}>Copiloto</span>
+    </button>
 
-        <button
-          onClick={() => setActiveTab('notes')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            activeTab === 'notes' ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          <span className="text-[10px] font-semibold tracking-tight">Cuaderno</span>
-        </button>
-      </nav>
+    <button
+      onClick={() => setActiveTab('notes')}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
+      className={activeTab === 'notes' ? 'text-emerald-400' : 'text-slate-400'}
+    >
+      <BookOpen className="w-4 h-4" />
+      <span style={{ fontSize: '10px', fontWeight: 600 }}>Cuaderno</span>
+    </button>
+  </nav>
     </div>
   );
 }
