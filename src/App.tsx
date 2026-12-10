@@ -1,1138 +1,1269 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  Activity,
-  Brain,
-  BookOpen,
-  Settings,
-  RefreshCw,
-  Send,
-  Shield,
-  Flame,
-  Plus,
-  Trash2,
-  BookmarkCheck,
-  ChevronRight,
-  Search,
-  Sparkles,
-  Trophy,
-  Crosshair,
-  Sliders,
-  Calendar,
-  Clock
-} from 'lucide-react';
-
-// --- TIPOS DE DATOS ---
-interface MatchStat {
-  type: string;
-  home: number | string;
-  away: number | string;
-}
-
-interface Match {
-  id: number;
-  league: string;
-  country: string;
-  status: string;
-  elapsed: number | null;
-  kickoffTime?: string;
-  dateLabel?: string;
-  homeTeam: string;
-  awayTeam: string;
-  homeGoals: number | null;
-  awayGoals: number | null;
-  formationHome?: string;
-  formationAway?: string;
-  stats: MatchStat[];
-  zones?: {
-    left: number;
-    center: number;
-    right: number;
-    homeTerritorial: number;
-  };
-}
 
 interface ChatMessage {
-  id: string;
-  role: 'user' | 'ai';
+  role: 'user' | 'model';
   text: string;
-  timestamp: string;
-  matchContext?: string;
 }
 
-interface Note {
-  id: string;
+interface NoteItem {
+  id: number;
   title: string;
-  category: 'Análisis Partido' | 'Metodología / Curso' | 'Modelo de Juego';
-  content: string;
+  tag: string;
+  body: string;
   date: string;
 }
 
-// --- DATOS DE DEMOSTRACIÓN ---
-const MOCK_MATCHES: Match[] = [
-  {
-    id: 1001,
-    league: 'LaLiga EA Sports',
-    country: 'España',
-    status: '2T',
-    elapsed: 68,
-    dateLabel: 'Hoy',
-    homeTeam: 'Real Racing Club',
-    awayTeam: 'Real Madrid',
-    homeGoals: 1,
-    awayGoals: 2,
-    formationHome: '1-4-2-3-1',
-    formationAway: '1-4-3-3',
-    stats: [
-      { type: 'Posesión de balón (%)', home: 41, away: 59 },
-      { type: 'Goles Esperados (xG)', home: 1.38, away: 2.15 },
-      { type: 'Tiros totales', home: 9, away: 16 },
-      { type: 'Tiros a puerta', home: 4, away: 7 },
-      { type: 'Grandes ocasiones', home: 2, away: 4 },
-      { type: 'Pases precisos (%)', home: 81, away: 90 },
-      { type: 'Duelos ganados (%)', home: 53, away: 47 },
-      { type: 'Recuperaciones en campo rival', home: 11, away: 17 },
-      { type: 'Faltas cometidas', home: 14, away: 8 }
-    ],
-    zones: { left: 44, center: 24, right: 32, homeTerritorial: 39 }
-  },
-  {
-    id: 1002,
-    league: 'UEFA Champions League',
-    country: 'Europa',
-    status: 'NS',
-    elapsed: null,
-    kickoffTime: '21:00',
-    dateLabel: 'Hoy',
-    homeTeam: 'FC Barcelona',
-    awayTeam: 'Bayern München',
-    homeGoals: null,
-    awayGoals: null,
-    formationHome: '1-4-3-3',
-    formationAway: '1-4-2-3-1',
-    stats: [],
-    zones: { left: 33, center: 34, right: 33, homeTerritorial: 50 }
-  }
-];
+interface SelectedMatchData {
+  fixture: any;
+  lineups: any[];
+  stats: any[];
+  players: any[];
+  events: any[];
+  standings: any[];
+}
 
-const FINISHED_STATUSES = ['FT', 'AET', 'PEN', 'FIN'];
-const NOT_STARTED_STATUSES = ['NS', 'TBD', 'PST', 'CANC'];
+const LEAGUE_WEIGHTS: Record<number, number> = {
+  2: 1000,   // UEFA Champions League
+  3: 950,    // UEFA Europa League
+  848: 900,  // UEFA Conference League
+  1: 990,    // Mundial
+  4: 980,    // Eurocopa
+  5: 920,    // UEFA Nations League
+  140: 890,  // LaLiga
+  39: 885,   // Premier League
+  135: 880,  // Serie A
+  78: 875,   // Bundesliga
+  61: 870,   // Ligue 1
+  143: 840,  // Copa del Rey
+  45: 830,   // FA Cup
+  137: 825,  // Coppa Italia
+  141: 750,  // Segunda División
+  40: 740,   // Championship
+  94: 730,   // Primeira Liga
+  88: 725,   // Eredivisie
+  253: 700,  // MLS
+  71: 710,   // Brasileirão
+  128: 705   // Liga Profesional Argentina
+};
+
+const YOUTH_REGEX = /\b(U17|U18|U19|U20|U21|U23|Youth|Primavera|Sub-19|Sub-21|Reserve|Reserves|II|B)\b/i;
+
+function formatDateOffset(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  return d.toISOString().split('T')[0];
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'live' | 'match' | 'ai' | 'notes'>('live');
-  const [showSettings, setShowSettings] = useState(false);
+  const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
+  const [footballKey, setFootballKey] = useState<string>(() => localStorage.getItem('tp_football_key') || '');
+  const [showSettings, setShowSettings] = useState<boolean>(!localStorage.getItem('tp_football_key'));
 
-  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('tp_gemini_key') || '');
-  const [footballKey, setFootballKey] = useState(() => localStorage.getItem('tp_football_key') || '');
-  const [useDemoData, setUseDemoData] = useState(() => localStorage.getItem('tp_demo_mode') !== 'false');
+  const [activeTab, setActiveTab] = useState<'partidos' | 'pizarra' | 'detalles' | 'copiloto' | 'cuaderno'>('partidos');
 
-  const [dateFilter, setDateFilter] = useState<'live' | 'yesterday' | 'today' | 'tomorrow'>('today');
-  const [matches, setMatches] = useState<Match[]>(MOCK_MATCHES);
-  const [selectedMatch, setSelectedMatch] = useState<Match>(MOCK_MATCHES[0]);
-  const [loadingMatches, setLoadingMatches] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [leagueFilter, setLeagueFilter] = useState('TODAS');
-  const [apiStatusMsg, setApiStatusMsg] = useState('');
+  const [selectedDate, setSelectedDate] = useState<string>(() => formatDateOffset(0));
+  const [quickFilter, setQuickFilter] = useState<'LIVE' | 'YESTERDAY' | 'TODAY' | 'TOMORROW' | 'CUSTOM'>('TODAY');
+  const [fixtures, setFixtures] = useState<any[]>([]);
+  const [loadingFixtures, setLoadingFixtures] = useState<boolean>(false);
+  const [fixturesError, setFixturesError] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'PRO' | 'TOP_LEAGUES' | 'YOUTH'>('ALL');
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'ai',
-      text: 'Míster, pizarra conectada. Ahora puedes consultar partidos de ayer, hoy, mañana o buscar cualquier equipo para analizar sus últimos resultados y preparar sus próximos encuentros.',
-      timestamp: 'Ahora'
+  const [selectedMatch, setSelectedMatch] = useState<SelectedMatchData | null>(null);
+  const [loadingMatch, setLoadingMatch] = useState<boolean>(false);
+  const [pizarraSubtab, setPizarraSubtab] = useState<'lineups' | 'heatmap' | 'stats'>('lineups');
+  const [heatmapTeam, setHeatmapTeam] = useState<'home' | 'away'>('home');
+  const teamHeatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [selectedPlayer, setSelectedPlayer] = useState<{
+    id: number;
+    name: string;
+    pos: string;
+    grid: string;
+    isHome: boolean;
+    telemetry: any;
+  } | null>(null);
+  const playerHeatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [aiMode, setAiMode] = useState<'MATCH' | 'GENERAL'>('MATCH');
+  const [chatHistoryMatch, setChatHistoryMatch] = useState<ChatMessage[]>([]);
+  const [chatHistoryGeneral, setChatHistoryGeneral] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [sendingAi, setSendingAi] = useState<boolean>(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const [notes, setNotes] = useState<NoteItem[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tp_notes') || '[]');
+    } catch {
+      return [];
     }
-  ]);
-  const [chatInput, setChatInput] = useState('');
-  const [isAiThinking, setIsAiThinking] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  const [notes, setNotes] = useState<Note[]>(() => {
-    const saved = localStorage.getItem('tp_coach_notes');
-    return saved
-      ? JSON.parse(saved)
-      : [
-          {
-            id: '1',
-            title: 'Transición ataque-defensa en bloque alto',
-            category: 'Metodología / Curso',
-            content:
-              'Cuando el equipo pierde balón en tercio ofensivo con laterales altos, los dos mediocentros deben realizar vigilancia preventiva sobre el mediapunta rival para evitar que giren hacia bandas.',
-            date: 'Hoy'
-          }
-        ];
   });
-  const [newNoteTitle, setNewNoteTitle] = useState('');
-  const [newNoteCategory, setNewNoteCategory] = useState<Note['category']>('Análisis Partido');
-  const [newNoteContent, setNewNoteContent] = useState('');
-  const [showNoteForm, setShowNoteForm] = useState(false);
+  const [noteTitle, setNoteTitle] = useState<string>('');
+  const [noteTag, setNoteTag] = useState<string>('Análisis de Partido');
+  const [noteBody, setNoteBody] = useState<string>('');
 
-  useEffect(() => {
-    localStorage.setItem('tp_gemini_key', geminiKey);
-    localStorage.setItem('tp_football_key', footballKey);
-    localStorage.setItem('tp_demo_mode', String(useDemoData));
-  }, [geminiKey, footballKey, useDemoData]);
-
-  useEffect(() => {
-    localStorage.setItem('tp_coach_notes', JSON.stringify(notes));
-  }, [notes]);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
-
-  const getFormattedDate = (offsetDays: number) => {
-    const d = new Date();
-    d.setDate(d.getDate() + offsetDays);
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-
-  const mapFixturesResponse = (list: any[]): Match[] => {
-    return list.map((item: any) => {
-      const kickoffDate = new Date(item.fixture.date);
-      const timeStr = kickoffDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const dateStr = kickoffDate.toLocaleDateString([], { day: '2-digit', month: '2-digit' });
-
-      return {
-        id: item.fixture.id,
-        league: item.league.name,
-        country: item.league.country,
-        status: item.fixture.status.short,
-        elapsed: item.fixture.status.elapsed,
-        kickoffTime: timeStr,
-        dateLabel: dateStr,
-        homeTeam: item.teams.home.name,
-        awayTeam: item.teams.away.name,
-        homeGoals: item.goals.home,
-        awayGoals: item.goals.away,
-        stats: [],
-        zones: { left: 34, center: 33, right: 33, homeTerritorial: 50 }
-      };
+  const apiFootballGet = async (endpoint: string) => {
+    if (!footballKey) throw new Error('Falta la clave de API-Football');
+    const res = await fetch(`https://v3.football.api-sports.io/${endpoint}`, {
+      headers: { 'x-apisports-key': footballKey }
     });
+    const data = await res.json();
+    if (data.errors && Object.keys(data.errors).length > 0) {
+      throw new Error(Object.values(data.errors).join(', '));
+    }
+    return data.response || [];
   };
 
-  const fetchMatchesByMode = async (mode: 'live' | 'yesterday' | 'today' | 'tomorrow' = dateFilter) => {
-    setDateFilter(mode);
-    setLeagueFilter('TODAS');
+  const computeMatchImportance = (match: any): number => {
+    const leagueId = match.league?.id;
+    const leagueName = match.league?.name || '';
+    const homeName = match.teams?.home?.name || '';
+    const awayName = match.teams?.away?.name || '';
 
-    if (useDemoData || !footballKey.trim()) {
-      setMatches(MOCK_MATCHES);
-      setApiStatusMsg(useDemoData ? 'Modo Simulación activo' : 'Introduce tu API-Football Key en Ajustes');
-      return;
+    if (YOUTH_REGEX.test(leagueName) || YOUTH_REGEX.test(homeName) || YOUTH_REGEX.test(awayName)) {
+      return -500;
     }
 
-    setLoadingMatches(true);
-    setApiStatusMsg('Sincronizando calendario...');
-
-    let endpoint = 'https://v3.football.api-sports.io/fixtures?live=all';
-    if (mode === 'yesterday') {
-      endpoint = `https://v3.football.api-sports.io/fixtures?date=${getFormattedDate(-1)}&timezone=Europe/Madrid`;
-    } else if (mode === 'today') {
-      endpoint = `https://v3.football.api-sports.io/fixtures?date=${getFormattedDate(0)}&timezone=Europe/Madrid`;
-    } else if (mode === 'tomorrow') {
-      endpoint = `https://v3.football.api-sports.io/fixtures?date=${getFormattedDate(1)}&timezone=Europe/Madrid`;
+    let score = LEAGUE_WEIGHTS[leagueId] || 100;
+    const liveStatuses = ['1H', '2H', 'HT', 'ET', 'P'];
+    if (liveStatuses.includes(match.fixture?.status?.short)) {
+      score += 150;
     }
+    return score;
+  };
 
+  const loadFixturesByDate = async (dateStr: string) => {
+    if (!footballKey) return;
+    setLoadingFixtures(true);
+    setFixturesError('');
     try {
-      const res = await fetch(endpoint, {
-        method: 'GET',
-        headers: { 'x-apisports-key': footballKey.trim() }
-      });
-      const data = await res.json();
-
-      if (data.errors && Object.keys(data.errors).length > 0) {
-        throw new Error(Object.values(data.errors).join(', '));
-      }
-
-      if (data.response && data.response.length > 0) {
-        const priorityCountries = ['Spain', 'England', 'Italy', 'Germany', 'France', 'World', 'Europe'];
-        const sorted = [...data.response].sort((a, b) => {
-          const aPrio = priorityCountries.includes(a.league.country) ? 0 : 1;
-          const bPrio = priorityCountries.includes(b.league.country) ? 0 : 1;
-          return aPrio - bPrio;
-        });
-
-        const mapped = mapFixturesResponse(sorted.slice(0, 80));
-        setMatches(mapped);
-        setSelectedMatch(mapped[0]);
-        setApiStatusMsg(`${mapped.length} partidos cargados`);
-      } else {
-        setMatches([]);
-        setApiStatusMsg('Sin partidos programados en este filtro');
-      }
+      const raw = await apiFootballGet(`fixtures?date=${dateStr}&timezone=Europe/Madrid`);
+      const sorted = [...raw].sort((a, b) => computeMatchImportance(b) - computeMatchImportance(a));
+      setFixtures(sorted);
     } catch (err: any) {
-      setApiStatusMsg(`Error API: ${err.message || 'Revisa tu clave'}`);
+      setFixturesError(err.message || 'Error al cargar partidos');
     } finally {
-      setLoadingMatches(false);
+      setLoadingFixtures(false);
     }
   };
 
-  const searchTeamGlobally = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const query = searchQuery.trim();
-    if (!query || useDemoData || !footballKey.trim()) return;
-
-    setLoadingMatches(true);
-    setApiStatusMsg(`Buscando "${query}"...`);
+  const loadLiveFixtures = async () => {
+    if (!footballKey) return;
+    setQuickFilter('LIVE');
+    setLoadingFixtures(true);
+    setFixturesError('');
     try {
-      const teamRes = await fetch(`https://v3.football.api-sports.io/teams?search=${encodeURIComponent(query)}`, {
-        headers: { 'x-apisports-key': footballKey.trim() }
-      });
-      const teamData = await teamRes.json();
+      const raw = await apiFootballGet(`fixtures?live=all&timezone=Europe/Madrid`);
+      const sorted = [...raw].sort((a, b) => computeMatchImportance(b) - computeMatchImportance(a));
+      setFixtures(sorted);
+    } catch (err: any) {
+      setFixturesError(err.message || 'Error al cargar partidos en vivo');
+    } finally {
+      setLoadingFixtures(false);
+    }
+  };
 
-      if (!teamData.response || teamData.response.length === 0) {
-        setApiStatusMsg(`No se encontró ningún equipo llamado "${query}"`);
-        setLoadingMatches(false);
-        return;
-      }
+  useEffect(() => {
+    if (footballKey) loadFixturesByDate(selectedDate);
+  }, []);
 
-      const teamId = teamData.response[0].team.id;
-      const teamName = teamData.response[0].team.name;
+  const handleSaveApiKeys = () => {
+    localStorage.setItem('tp_gemini_key', geminiKey.trim());
+    localStorage.setItem('tp_football_key', footballKey.trim());
+    setShowSettings(false);
+    if (footballKey.trim()) loadFixturesByDate(selectedDate);
+  };
 
-      const [lastRes, nextRes] = await Promise.all([
-        fetch(`https://v3.football.api-sports.io/fixtures?team=${teamId}&last=5&timezone=Europe/Madrid`, {
-          headers: { 'x-apisports-key': footballKey.trim() }
-        }),
-        fetch(`https://v3.football.api-sports.io/fixtures?team=${teamId}&next=5&timezone=Europe/Madrid`, {
-          headers: { 'x-apisports-key': footballKey.trim() }
-        })
+  const handleQuickDate = (offset: number, label: 'YESTERDAY' | 'TODAY' | 'TOMORROW') => {
+    const dateStr = formatDateOffset(offset);
+    setSelectedDate(dateStr);
+    setQuickFilter(label);
+    loadFixturesByDate(dateStr);
+  };
+
+  const openMatchWorkspace = async (fixtureId: number) => {
+    setActiveTab('pizarra');
+    setLoadingMatch(true);
+    try {
+      const [fixtureArr, lineups, stats, players, events] = await Promise.all([
+        apiFootballGet(`fixtures?id=${fixtureId}`),
+        apiFootballGet(`fixtures/lineups?fixture=${fixtureId}`),
+        apiFootballGet(`fixtures/statistics?fixture=${fixtureId}`),
+        apiFootballGet(`fixtures/players?fixture=${fixtureId}`),
+        apiFootballGet(`fixtures/events?fixture=${fixtureId}`)
       ]);
 
-      const [lastData, nextData] = await Promise.all([lastRes.json(), nextRes.json()]);
-      const combined = [...(lastData.response || []), ...(nextData.response || [])];
+      const fixture = fixtureArr[0];
+      if (!fixture) return;
 
-      if (combined.length > 0) {
-        const mapped = mapFixturesResponse(combined);
-        setMatches(mapped);
-        setSelectedMatch(mapped[0]);
-        setLeagueFilter('TODAS');
-        setApiStatusMsg(`${teamName}: últimos y próximos partidos`);
-      } else {
-        setApiStatusMsg(`Sin partidos recientes para ${teamName}`);
-      }
-    } catch (err: any) {
-      setApiStatusMsg(`Error buscando equipo: ${err.message}`);
-    } finally {
-      setLoadingMatches(false);
-    }
-  };
-
-  const openMatchDetail = async (match: Match) => {
-    setSelectedMatch(match);
-    setActiveTab('match');
-
-    if (!useDemoData && footballKey.trim() && match.stats.length === 0 && !NOT_STARTED_STATUSES.includes(match.status)) {
+      let standings: any[] = [];
       try {
-        const [statsRes, lineupsRes] = await Promise.all([
-          fetch(`https://v3.football.api-sports.io/fixtures/statistics?fixture=${match.id}`, {
-            headers: { 'x-apisports-key': footballKey.trim() }
-          }),
-          fetch(`https://v3.football.api-sports.io/fixtures/lineups?fixture=${match.id}`, {
-            headers: { 'x-apisports-key': footballKey.trim() }
-          })
-        ]);
+        const stRes = await apiFootballGet(`standings?league=${fixture.league.id}&season=${fixture.league.season}`);
+        standings = stRes[0]?.league?.standings?.[0] || [];
+      } catch {}
 
-        const [statsData, lineupsData] = await Promise.all([statsRes.json(), lineupsRes.json()]);
-
-        let combined: MatchStat[] = [];
-        let possHome = 50;
-
-        if (statsData.response && statsData.response.length === 2) {
-          const homeStats = statsData.response[0].statistics;
-          const awayStats = statsData.response[1].statistics;
-          combined = homeStats.map((s: any, idx: number) => ({
-            type: s.type,
-            home: s.value ?? 0,
-            away: awayStats[idx]?.value ?? 0
-          }));
-          possHome = parseInt(String(combined.find((x) => x.type === 'Ball Possession')?.home || '50')) || 50;
-        }
-
-        const fHome = lineupsData.response?.[0]?.formation || match.formationHome;
-        const fAway = lineupsData.response?.[1]?.formation || match.formationAway;
-
-        const updatedMatch: Match = {
-          ...match,
-          formationHome: fHome,
-          formationAway: fAway,
-          stats: combined,
-          zones: {
-            left: 36,
-            center: 28,
-            right: 36,
-            homeTerritorial: possHome
-          }
-        };
-        setSelectedMatch(updatedMatch);
-        setMatches((prev) => prev.map((m) => (m.id === match.id ? updatedMatch : m)));
-      } catch (e) {
-        console.error('Error cargando detalles del partido', e);
-      }
+      setSelectedMatch({ fixture, lineups, stats, players, events, standings });
+      setChatHistoryMatch([]);
+    } catch (err: any) {
+      alert(`Error cargando datos del partido: ${err.message}`);
+    } finally {
+      setLoadingMatch(false);
     }
   };
 
-  const askTacticalAI = async (promptText: string, focusMatch?: Match) => {
-    if (!promptText.trim()) return;
+  const findPlayerTelemetry = (playerId: number) => {
+    if (!selectedMatch?.players) return null;
+    for (const teamBlock of selectedMatch.players) {
+      const found = teamBlock.players.find((p: any) => p.player.id === playerId);
+      if (found) return found;
+    }
+    return null;
+  };
 
-    const userMsg: ChatMessage = {
-      id: Date.now().toString(),
-      role: 'user',
-      text: promptText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      matchContext: focusMatch ? `${focusMatch.homeTeam} vs ${focusMatch.awayTeam}` : undefined
+  useEffect(() => {
+    if (pizarraSubtab !== 'heatmap' || !selectedMatch || !teamHeatmapCanvasRef.current) return;
+    const idx = heatmapTeam === 'home' ? 0 : 1;
+    const teamStats = selectedMatch.stats[idx]?.statistics || [];
+
+    const getStatVal = (name: string) => {
+      const item = teamStats.find((s: any) => s.type === name);
+      if (!item || item.value === null) return 0;
+      return parseInt(String(item.value).replace('%', ''), 10) || 0;
     };
 
-    setMessages((prev) => [...prev, userMsg]);
-    setChatInput('');
-    setIsAiThinking(true);
-    if (activeTab !== 'ai') setActiveTab('ai');
+    const possession = getStatVal('Ball Possession') || 50;
+    const shotsInside = getStatVal('Shots insidebox') || 4;
+    const shotsOutside = getStatVal('Shots outsidebox') || 3;
 
-    if (!geminiKey.trim()) {
-      setTimeout(() => {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: (Date.now() + 1).toString(),
-            role: 'ai',
-            text: '⚠️ Míster, falta configurar tu clave gratuita de Google Gemini en Ajustes (arriba a la derecha).',
-            timestamp: 'Ahora'
-          }
-        ]);
-        setIsAiThinking(false);
-      }, 400);
+    const canvas = teamHeatmapCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    canvas.width = 300;
+    canvas.height = 420;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const zones = [
+      { x: 150, y: 310, r: 75, intensity: possession / 100 },
+      { x: 75, y: 190, r: 65, intensity: 0.65 },
+      { x: 225, y: 190, r: 65, intensity: 0.65 },
+      { x: 150, y: 150, r: 70, intensity: Math.min(1, shotsOutside / 8) },
+      { x: 150, y: 75, r: 68, intensity: Math.min(1, shotsInside / 10) }
+    ];
+
+    zones.forEach((z) => {
+      const grad = ctx.createRadialGradient(z.x, z.y, 5, z.x, z.y, z.r);
+      grad.addColorStop(0, `rgba(239, 68, 68, ${0.35 + z.intensity * 0.45})`);
+      grad.addColorStop(0.55, `rgba(251, 191, 36, ${0.25 + z.intensity * 0.25})`);
+      grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }, [pizarraSubtab, heatmapTeam, selectedMatch]);
+
+  useEffect(() => {
+    if (!selectedPlayer || !playerHeatmapCanvasRef.current) return;
+    const canvas = playerHeatmapCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    canvas.width = 300;
+    canvas.height = 180;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const st = selectedPlayer.telemetry?.statistics?.[0] || {};
+    const [r, c] = (selectedPlayer.grid || '3:2').split(':').map(Number);
+    const baseX = Math.min(275, Math.max(25, ((r - 1) / 4) * 240 + 30));
+    const baseY = Math.min(155, Math.max(25, ((c - 1) / 4) * 130 + 25));
+    const activity = Math.min(18, Math.max(5, Math.round(((st.passes?.total || 20) + (st.duels?.total || 5)) / 5)));
+
+    for (let i = 0; i < activity; i++) {
+      const offsetX = Math.sin(i * 1.9 + r) * 38;
+      const offsetY = Math.cos(i * 2.3 + c) * 26;
+      const x = Math.min(285, Math.max(15, baseX + offsetX));
+      const y = Math.min(165, Math.max(15, baseY + offsetY));
+      const radius = 26 + (i % 3) * 8;
+
+      const grad = ctx.createRadialGradient(x, y, 2, x, y, radius);
+      grad.addColorStop(0, 'rgba(239, 68, 68, 0.55)');
+      grad.addColorStop(0.5, 'rgba(245, 158, 11, 0.30)');
+      grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, [selectedPlayer]);
+
+  const buildStrictMatchSystemPrompt = (): string => {
+    if (!selectedMatch) return '';
+    const { fixture, lineups, stats, events } = selectedMatch;
+    const compactPayload = {
+      fixture_id: fixture.fixture.id,
+      competicion: fixture.league.name,
+      pais: fixture.league.country,
+      ronda: fixture.league.round,
+      fecha: fixture.fixture.date,
+      estado: fixture.fixture.status.long,
+      marcador_oficial: `${fixture.teams.home.name} ${fixture.goals.home} - ${fixture.goals.away} ${fixture.teams.away.name}`,
+      alineaciones: lineups.map((l: any) => ({
+        equipo: l.team.name,
+        formacion: l.formation,
+        titulares: (l.startXI || []).map((p: any) => `${p.player.number} ${p.player.name} (${p.player.pos})`)
+      })),
+      eventos: (events || []).map((e: any) => `${e.time.elapsed}' ${e.team.name}: ${e.type} - ${e.player.name} (${e.detail})`),
+      estadisticas: (stats || []).map((s: any) => ({
+        equipo: s.team.name,
+        datos: (s.statistics || []).reduce((acc: any, cur: any) => ({ ...acc, [cur.type]: cur.value }), {})
+      }))
+    };
+
+    return `Eres un analista táctico profesional con licencia UEFA Pro.
+REGLAS INQUEBRANTABLES:
+1. Analiza EXCLUSIVAMENTE el partido contenido en el siguiente JSON oficial de API-Football.
+2. Está TERMINANTEMENTE PROHIBIDO mencionar, comparar o mezclar partidos de categorías inferiores (UEFA Youth League, Sub-19, filiales) o encuentros de otras jornadas.
+3. Respeta al 100% el marcador, competición, alineaciones y estadísticas reales del JSON adjunto.
+
+DATOS OFICIALES DEL PARTIDO:
+${JSON.stringify(compactPayload)}`;
+  };
+
+  const sendAiMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? chatInput).trim();
+    if (!text || sendingAi) return;
+
+    if (!geminiKey) {
+      alert('Configura primero tu clave de Gemini en el icono ⚙️ arriba a la derecha.');
       return;
     }
 
-    const allMatchesSummary = matches
-      .slice(0, 25)
-      .map(
-        (m) =>
-          `- [${m.league} | ${m.dateLabel || ''}] ${m.homeTeam} ${m.homeGoals ?? '-'} : ${m.awayGoals ?? '-'} ${
-            m.awayTeam
-          } (${m.status} ${m.elapsed ? m.elapsed + "'" : m.kickoffTime || ''}) | Stats: ${
-            m.stats.length > 0 ? m.stats.map((s) => `${s.type}: ${s.home}-${s.away}`).join(', ') : 'Sin desglose aún'
-          }`
-      )
-      .join('\n');
+    if (aiMode === 'MATCH' && !selectedMatch) {
+      alert('Selecciona primero un partido en la pestaña Partidos.');
+      return;
+    }
 
-    const systemInstruction = `Eres un Analista Táctico Senior con licencia UEFA Pro y profesor de Escuela Nacional de Entrenadores.
-Tu usuario se está formando para sacarse los títulos de entrenador de fútbol.
-Tienes acceso al panel de partidos cargados (pasados, en directo y próximos):
-${allMatchesSummary}
+    if (!overrideText) setChatInput('');
+    const currentHistory = aiMode === 'MATCH' ? chatHistoryMatch : chatHistoryGeneral;
+    const updatedHistory: ChatMessage[] = [...currentHistory, { role: 'user', text }];
 
-${focusMatch ? `EL USUARIO TIENE SELECCIONADO EL PARTIDO: ${focusMatch.homeTeam} vs ${focusMatch.awayTeam} (Estado: ${focusMatch.status}).` : ''}
+    if (aiMode === 'MATCH') setChatHistoryMatch(updatedHistory);
+    else setChatHistoryGeneral(updatedHistory);
 
-Reglas de respuesta:
-1. Habla como un cuerpo técnico profesional (usa terminología táctica precisa: bloque bajo/medio/alto, amplitud, profundidad, intervalo, vigilancia ofensiva, transición ataque-defensa, xG, superioridad posicional/numérica).
-2. Si el partido aún no se ha jugado (estado NS/TBD), realiza un **Informe Pre-Partido / Scouting del Rival** con claves tácticas para ganarlo.
-3. Si el partido ya terminó o está en vivo, interpreta QUÉ pasó en el césped, POR QUÉ y qué ajustes tácticos harías desde el banquillo.
-4. Sé claro, estructurado con viñetas y didáctico.`;
-
+    setSendingAi(true);
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiKey.trim()}`,
-        
+      const systemInstruction =
+        aiMode === 'MATCH'
+          ? buildStrictMatchSystemPrompt()
+          : 'Eres un entrenador y director metodológico con licencia UEFA Pro. Responde con rigor táctico, claridad estructural y enfoque práctico sobre sistemas de juego, fases del juego, microciclos y ajustes de pizarra.';
+
+      const contents = updatedHistory.map((m) => ({
+        role: m.role,
+        parts: [{ text: m.text }]
+      }));
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: 'user', parts: [{ text: promptText }] }]
+            contents
           })
         }
       );
 
-      const data = await response.json();
-      if (data.error) throw new Error(data.error.message);
+      const data = await res.json();
+      const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'No se recibió respuesta del modelo.';
+      const withReply: ChatMessage[] = [...updatedHistory, { role: 'model', text: reply }];
 
-      const aiReply =
-        data.candidates?.[0]?.content?.parts?.[0]?.text || 'No pude generar el análisis en este momento.';
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: (Date.now() + 1).toString(),
-          role: 'ai',
-          text: aiReply,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }
-      ]);
-    } catch (error: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: (Date.now() + 1).toString(),
-          role: 'ai',
-          text: `❌ Error al conectar con Gemini: ${error.message}. Verifica tu clave API en Ajustes.`,
-          timestamp: 'Ahora'
-        }
-      ]);
+      if (aiMode === 'MATCH') setChatHistoryMatch(withReply);
+      else setChatHistoryGeneral(withReply);
+    } catch (err: any) {
+      const withErr: ChatMessage[] = [...updatedHistory, { role: 'model', text: `Error de conexión: ${err.message}` }];
+      if (aiMode === 'MATCH') setChatHistoryMatch(withErr);
+      else setChatHistoryGeneral(withErr);
     } finally {
-      setIsAiThinking(false);
+      setSendingAi(false);
     }
   };
 
-  const saveAiToNotebook = (text: string) => {
-    const newEntry: Note = {
-      id: Date.now().toString(),
-      title: `Informe IA — ${selectedMatch.homeTeam} vs ${selectedMatch.awayTeam}`,
-      category: 'Análisis Partido',
-      content: text,
-      date: new Date().toLocaleDateString()
-    };
-    setNotes([newEntry, ...notes]);
-    alert('✅ Análisis guardado en tu Cuaderno de Entrenador');
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatHistoryMatch, chatHistoryGeneral, aiMode]);
+
+  const saveManualNote = () => {
+    if (!noteTitle.trim() || !noteBody.trim()) return;
+    const updated = [
+      { id: Date.now(), title: noteTitle.trim(), tag: noteTag, body: noteBody.trim(), date: new Date().toLocaleDateString('es-ES') },
+      ...notes
+    ];
+    setNotes(updated);
+    localStorage.setItem('tp_notes', JSON.stringify(updated));
+    setNoteTitle('');
+    setNoteBody('');
   };
 
-  const addManualNote = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newNoteTitle.trim() || !newNoteContent.trim()) return;
-    const entry: Note = {
-      id: Date.now().toString(),
-      title: newNoteTitle,
-      category: newNoteCategory,
-      content: newNoteContent,
-      date: new Date().toLocaleDateString()
-    };
-    setNotes([entry, ...notes]);
-    setNewNoteTitle('');
-    setNewNoteContent('');
-    setShowNoteForm(false);
+  const saveAiReplyToNotebook = (replyText: string) => {
+    const title =
+      aiMode === 'MATCH' && selectedMatch
+        ? `Análisis: ${selectedMatch.fixture.teams.home.name} vs ${selectedMatch.fixture.teams.away.name}`
+        : 'Apunte Metodológico IA';
+    const updated = [
+      { id: Date.now(), title, tag: aiMode === 'MATCH' ? 'Análisis de Partido' : 'Metodología / UEFA', body: replyText, date: new Date().toLocaleDateString('es-ES') },
+      ...notes
+    ];
+    setNotes(updated);
+    localStorage.setItem('tp_notes', JSON.stringify(updated));
+    alert('Guardado en tu Cuaderno Digital');
   };
 
-  const uniqueLeagues = ['TODAS', ...Array.from(new Set(matches.map((m) => m.league)))];
-  const filteredMatches = matches.filter((m) => {
-    const matchesLeague = leagueFilter === 'TODAS' || m.league === leagueFilter;
-    const matchesSearch =
-      m.homeTeam.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.awayTeam.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.league.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesLeague && matchesSearch;
+  const deleteNote = (id: number) => {
+    const updated = notes.filter((n) => n.id !== id);
+    setNotes(updated);
+    localStorage.setItem('tp_notes', JSON.stringify(updated));
+  };
+
+  const filteredFixtures = fixtures.filter((m) => {
+    const isYouth =
+      YOUTH_REGEX.test(m.league?.name || '') ||
+      YOUTH_REGEX.test(m.teams?.home?.name || '') ||
+      YOUTH_REGEX.test(m.teams?.away?.name || '');
+
+    if (categoryFilter === 'PRO' && isYouth) return false;
+    if (categoryFilter === 'YOUTH' && !isYouth) return false;
+    if (categoryFilter === 'TOP_LEAGUES' && !LEAGUE_WEIGHTS[m.league?.id]) return false;
+
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      m.teams?.home?.name?.toLowerCase().includes(q) ||
+      m.teams?.away?.name?.toLowerCase().includes(q) ||
+      m.league?.name?.toLowerCase().includes(q) ||
+      m.league?.country?.toLowerCase().includes(q)
+    );
   });
 
-  const renderMatchBadge = (match: Match) => {
-    if (FINISHED_STATUSES.includes(match.status)) {
-      return (
-        <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-slate-800 text-slate-300">
-          FINAL {match.dateLabel ? `• ${match.dateLabel}` : ''}
-        </span>
-      );
-    }
-    if (NOT_STARTED_STATUSES.includes(match.status)) {
-      return (
-        <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center gap-1">
-          <Clock className="w-2.5 h-2.5" /> {match.dateLabel ? `${match.dateLabel} • ` : ''}
-          {match.kickoffTime || 'PROG'}
-        </span>
-      );
-    }
-    return (
-      <span className="px-2 py-0.5 rounded font-bold text-[10px] bg-rose-500/20 text-rose-400 border border-rose-500/30">
-        EN VIVO {match.elapsed ? `${match.elapsed}'` : ''}
-      </span>
-    );
-  };
+  const activeChatHistory = aiMode === 'MATCH' ? chatHistoryMatch : chatHistoryGeneral;
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#070B14] text-slate-100 flex flex-col max-w-md mx-auto border-x border-slate-800/80 shadow-2xl relative">
-      {/* --- HEADER SUPERIOR --- */}
-      <header className="sticky top-0 z-30 bg-[#0B1120]/90 backdrop-blur-md border-b border-slate-800 px-3.5 py-2.5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-500/20 shrink-0">
-            <Shield className="w-4 h-4 text-white" />
+    <div className="min-h-screen bg-[#090d16] text-slate-100 pb-24 select-none font-sans">
+      {/* HEADER */}
+      <header className="sticky top-0 z-30 bg-[#090d16]/95 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-sm">
+            ⚽
           </div>
           <div>
-            <h1 className="font-extrabold text-sm tracking-tight leading-none flex items-center gap-1">
-              TACTICA<span className="text-emerald-400">PRO</span>
-              <span className="text-[9px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1 py-0.5 rounded">
+            <div className="flex items-center gap-1.5">
+              <h1 className="font-bold text-base tracking-tight text-white">
+                TACTICA <span className="text-emerald-400">PRO</span>
+              </h1>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 UEFA AI
               </span>
-            </h1>
-            <p className="text-[10px] text-slate-400 mt-0.5">Centro de Análisis & Metodología</p>
+            </div>
+            <p className="text-[11px] text-slate-400">Centro de Análisis & Metodología</p>
           </div>
         </div>
-
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => fetchMatchesByMode(dateFilter)}
-            disabled={loadingMatches}
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition active:scale-95"
-            title="Actualizar partidos"
+            onClick={() => (activeTab === 'partidos' ? loadFixturesByDate(selectedDate) : selectedMatch && openMatchWorkspace(selectedMatch.fixture.id))}
+            className="p-2 rounded-lg bg-slate-800/80 text-slate-300 active:scale-95"
           >
-            <RefreshCw className={`w-4 h-4 ${loadingMatches ? 'animate-spin text-emerald-400' : ''}`} />
+            ↻
           </button>
-          <button
-            onClick={() => setShowSettings(!showSettings)}
-            className={`p-2 rounded-lg transition active:scale-95 ${
-              showSettings || !geminiKey
-                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
-            }`}
-            title="Configurar Claves API"
-          >
-            <Settings className="w-4 h-4" />
+          <button onClick={() => setShowSettings(true)} className="p-2 rounded-lg bg-slate-800/80 text-slate-300 active:scale-95">
+            ⚙️
           </button>
         </div>
       </header>
 
-      {/* --- PANEL MODAL DE CONFIGURACIÓN --- */}
+      {/* MODAL SETTINGS */}
       {showSettings && (
-        <div className="bg-[#0F172A] border-b border-slate-700 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-emerald-400" /> Configuración de Motores API
-            </h2>
-            <button onClick={() => setShowSettings(false)} className="text-xs text-slate-400 hover:text-white">
-              Cerrar ✕
-            </button>
-          </div>
-
-          <div className="space-y-2.5 text-xs">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#111827] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4">
+            <div className="flex justify-between items-center">
+              <h2 className="font-bold text-white text-sm">Configuración de Motores API</h2>
+              <button onClick={() => setShowSettings(false)} className="text-slate-400 text-xs px-2 py-1">
+                Cerrar ✕
+              </button>
+            </div>
             <div>
-              <label className="block text-slate-300 font-medium mb-1">1. Clave IA Gemini (Google AI Studio)</label>
+              <label className="text-xs text-slate-400 block mb-1">1. Clave IA Gemini (Google AI Studio)</label>
               <input
                 type="password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="Pega aquí tu AIzaSy..."
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:border-emerald-500 outline-none"
+                placeholder="AIzaSy..."
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
               />
             </div>
-
             <div>
-              <label className="block text-slate-300 font-medium mb-1">2. Clave API-Football (API-Sports)</label>
+              <label className="text-xs text-slate-400 block mb-1">2. Clave API-Football (API-Sports Direct)</label>
               <input
                 type="password"
                 value={footballKey}
                 onChange={(e) => setFootballKey(e.target.value)}
-                placeholder="Pega aquí tu API-Key de fútbol..."
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-slate-100 focus:border-emerald-500 outline-none"
+                placeholder="Tu API Key..."
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
               />
             </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-slate-300">Modo Simulación (ahorra cuota API):</span>
-              <button
-                onClick={() => setUseDemoData(!useDemoData)}
-                className={`px-3 py-1 rounded-full font-semibold text-xs transition ${
-                  useDemoData ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
-                }`}
-              >
-                {useDemoData ? 'ACTIVADO' : 'DATOS REALES EN VIVO'}
-              </button>
-            </div>
+            <button onClick={handleSaveApiKeys} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
+              Guardar y Sincronizar
+            </button>
           </div>
-
-          <button
-            onClick={() => {
-              setShowSettings(false);
-              fetchMatchesByMode(dateFilter);
-            }}
-            className="w-full py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition"
-          >
-            Guardar y Sincronizar
-          </button>
         </div>
       )}
 
-      {/* --- CONTENIDO PRINCIPAL --- */}
-      <main className="flex-1 overflow-y-auto pb-24 px-3.5 pt-3 space-y-3">
-        {/* ================= PESTAÑA 1: DIRECTO & JORNADAS ================= */}
-        {activeTab === 'live' && (
-          <>
-            <div className="flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-2 text-[11px]">
-              <span className="flex items-center gap-1.5 text-slate-300 truncate max-w-[60%]">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="truncate">{apiStatusMsg || (useDemoData ? 'Modo Simulación' : 'Conectado')}</span>
+      {/* VISTA 1: PARTIDOS */}
+      {activeTab === 'partidos' && (
+        <main className="p-4 space-y-3.5">
+          <div className="bg-[#111827] border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+              <span className="text-xs font-medium text-slate-300">
+                {loadingFixtures ? 'Cargando jornada...' : `${filteredFixtures.length} partidos ordenados`}
               </span>
-              <button
-                onClick={() =>
-                  askTacticalAI(
-                    'Hazme un informe ejecutivo cruzando los partidos cargados ahora mismo: qué tendencias tácticas ves, resultados destacados y claves para los próximos encuentros.'
-                  )
-                }
-                className="text-emerald-400 font-semibold flex items-center gap-1 hover:underline shrink-0"
-              >
-                <Sparkles className="w-3 h-3" /> Analizar Jornada
-              </button>
             </div>
-
-            {/* Selector de Fecha: En Vivo / Ayer / Hoy / Mañana */}
-            <div className="grid grid-cols-4 gap-1 bg-[#0F172A] p-1 rounded-xl border border-slate-800">
-              {[
-                { id: 'live', label: '🔴 Vivo' },
-                { id: 'yesterday', label: 'Ayer' },
-                { id: 'today', label: 'Hoy' },
-                { id: 'tomorrow', label: 'Mañana' }
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => fetchMatchesByMode(tab.id as any)}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
-                    dateFilter === tab.id
-                      ? 'bg-emerald-500 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Buscador Local + Búsqueda Global de Equipo en API */}
-            <form onSubmit={searchTeamGlobally} className="flex gap-1.5">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filtrar o buscar equipo..."
-                  className="w-full bg-[#0F172A] border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-emerald-500 outline-none"
-                />
-              </div>
-              {!useDemoData && searchQuery.trim().length >= 3 && (
-                <button
-                  type="submit"
-                  className="px-2.5 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 rounded-xl text-[11px] font-bold hover:bg-emerald-500/30 transition whitespace-nowrap"
-                >
-                  Buscar Club
-                </button>
-              )}
-            </form>
-
-            {/* Filtro de Competiciones */}
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
-              {uniqueLeagues.map((lg) => (
-                <button
-                  key={lg}
-                  onClick={() => setLeagueFilter(lg)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
-                    leagueFilter === lg
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
-                  }`}
-                >
-                  {lg}
-                </button>
-              ))}
-            </div>
-
-            {/* Lista de Partidos */}
-            <div className="space-y-2.5">
-              {filteredMatches.length === 0 ? (
-                <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-6 text-center space-y-2">
-                  <Calendar className="w-6 h-6 text-slate-500 mx-auto" />
-                  <p className="text-xs text-slate-400">
-                    No hay partidos mostrados para este filtro. Prueba con <strong>Hoy</strong>, <strong>Ayer</strong> o busca un equipo arriba.
-                  </p>
-                </div>
-              ) : (
-                filteredMatches.map((match) => (
-                  <div
-                    key={match.id}
-                    onClick={() => openMatchDetail(match)}
-                    className="bg-[#0F172A] hover:bg-slate-800/80 border border-slate-800/90 rounded-2xl p-3 transition cursor-pointer active:scale-[0.99]"
-                  >
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-                      <span className="flex items-center gap-1.5 font-medium text-slate-300 truncate max-w-[60%]">
-                        <Trophy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="truncate">{match.league}</span>
-                      </span>
-                      {renderMatchBadge(match)}
-                    </div>
-
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-1 flex-1 min-w-0">
-                        <div className="flex items-center justify-between pr-2.5 gap-2">
-                          <span className="font-bold text-xs text-white truncate">{match.homeTeam}</span>
-                          <span className="font-extrabold text-sm text-emerald-400 shrink-0">
-                            {match.homeGoals !== null ? match.homeGoals : '-'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between pr-2.5 gap-2">
-                          <span className="font-bold text-xs text-white truncate">{match.awayTeam}</span>
-                          <span className="font-extrabold text-sm text-emerald-400 shrink-0">
-                            {match.awayGoals !== null ? match.awayGoals : '-'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="pl-2.5 border-l border-slate-800 flex flex-col items-center justify-center text-emerald-400 shrink-0">
-                        <ChevronRight className="w-4 h-4" />
-                        <span className="text-[9px] font-bold uppercase mt-0.5">Pizarra</span>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </>
-        )}
-
-        {/* ================= PESTAÑA 2: MATCH CENTER & MAPA TÁCTICO ================= */}
-        {activeTab === 'match' && (
-          <div className="space-y-3.5">
-            <div className="bg-gradient-to-b from-[#131C31] to-[#0B1120] border border-slate-800 rounded-2xl p-3.5 text-center relative overflow-hidden">
-              <span className="text-[10px] font-semibold text-emerald-400 uppercase tracking-wider">
-                {selectedMatch.league} •{' '}
-                {selectedMatch.elapsed
-                  ? `Minuto ${selectedMatch.elapsed}'`
-                  : NOT_STARTED_STATUSES.includes(selectedMatch.status)
-                  ? `${selectedMatch.dateLabel || ''} ${selectedMatch.kickoffTime || 'Próximo'}`
-                  : `Finalizado ${selectedMatch.dateLabel || ''}`}
-              </span>
-
-              <div className="flex items-center justify-between mt-3">
-                <div className="flex-1 min-w-0">
-                  <div className="w-10 h-10 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-xs text-emerald-400 mb-1">
-                    {selectedMatch.homeTeam.substring(0, 3).toUpperCase()}
-                  </div>
-                  <p className="font-bold text-xs text-white leading-tight truncate px-1">{selectedMatch.homeTeam}</p>
-                  <span className="text-[10px] text-slate-400">{selectedMatch.formationHome || 'Sistema base'}</span>
-                </div>
-
-                <div className="px-2 shrink-0">
-                  <div className="text-2xl font-black tracking-tight text-white">
-                    {selectedMatch.homeGoals !== null ? selectedMatch.homeGoals : '-'}{' '}
-                    <span className="text-slate-600">-</span>{' '}
-                    {selectedMatch.awayGoals !== null ? selectedMatch.awayGoals : '-'}
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="w-10 h-10 mx-auto rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-extrabold text-xs text-sky-400 mb-1">
-                    {selectedMatch.awayTeam.substring(0, 3).toUpperCase()}
-                  </div>
-                  <p className="font-bold text-xs text-white leading-tight truncate px-1">{selectedMatch.awayTeam}</p>
-                  <span className="text-[10px] text-slate-400">{selectedMatch.formationAway || 'Sistema base'}</span>
-                </div>
-              </div>
-
-              <button
-                onClick={() =>
-                  askTacticalAI(
-                    NOT_STARTED_STATUSES.includes(selectedMatch.status)
-                      ? `Hazme un informe de scouting previo para el partido ${selectedMatch.homeTeam} vs ${selectedMatch.awayTeam}. Analiza el contexto competitivo, posibles planteamientos tácticos y claves para ganar el partido desde el banquillo.`
-                      : `Analiza en profundidad el partido ${selectedMatch.homeTeam} (${selectedMatch.homeGoals}) vs ${selectedMatch.awayTeam} (${selectedMatch.awayGoals}). Interpreta sus estadísticas, las zonas de ataque y dime qué ajustes tácticos fueron o serían decisivos.`,
-                    selectedMatch
-                  )
-                }
-                className="mt-3.5 w-full py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition active:scale-[0.98]"
-              >
-                <Brain className="w-4 h-4" />{' '}
-                {NOT_STARTED_STATUSES.includes(selectedMatch.status)
-                  ? 'Informe Pre-Partido con IA'
-                  : 'Diagnóstico Táctico con IA'}
-              </button>
-            </div>
-
-            {/* Mapa de Calor / Carriles de Influencia Táctica */}
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-3.5">
-              <div className="flex items-center justify-between mb-2.5">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5 text-orange-400" /> Carriles de Ataque
-                </h3>
-                <span className="text-[10px] text-slate-400">Territorio: {selectedMatch.zones?.homeTerritorial || 50}%</span>
-              </div>
-
-              <div className="relative h-40 rounded-xl bg-emerald-950/60 border-2 border-emerald-700/50 overflow-hidden flex flex-col justify-between p-2">
-                <div className="absolute inset-y-0 left-1/2 w-0.5 bg-emerald-600/30" />
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-emerald-600/30" />
-                <div className="absolute inset-y-6 left-0 w-8 border-r border-y border-emerald-600/30" />
-                <div className="absolute inset-y-6 right-0 w-8 border-l border-y border-emerald-600/30" />
-
-                <div
-                  className="absolute top-2 left-1/4 w-28 h-20 rounded-full blur-xl pointer-events-none"
-                  style={{
-                    background: `radial-gradient(circle, rgba(249,115,22,${
-                      (selectedMatch.zones?.left || 35) / 60
-                    }) 0%, transparent 70%)`
-                  }}
-                />
-                <div
-                  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-24 rounded-full blur-xl pointer-events-none"
-                  style={{
-                    background: `radial-gradient(circle, rgba(16,185,129,${
-                      (selectedMatch.zones?.center || 30) / 55
-                    }) 0%, transparent 70%)`
-                  }}
-                />
-                <div
-                  className="absolute bottom-2 right-1/4 w-28 h-20 rounded-full blur-xl pointer-events-none"
-                  style={{
-                    background: `radial-gradient(circle, rgba(239,68,68,${
-                      (selectedMatch.zones?.right || 35) / 60
-                    }) 0%, transparent 70%)`
-                  }}
-                />
-
-                <div className="relative z-10 flex justify-between items-center bg-slate-950/70 backdrop-blur-sm px-2.5 py-1 rounded text-[11px]">
-                  <span className="text-slate-400">Carril Izquierdo</span>
-                  <span className="font-bold text-orange-400">{selectedMatch.zones?.left || 34}%</span>
-                </div>
-                <div className="relative z-10 flex justify-between items-center bg-slate-950/70 backdrop-blur-sm px-2.5 py-1 rounded text-[11px]">
-                  <span className="text-slate-400">Carril Central (Interior)</span>
-                  <span className="font-bold text-emerald-400">{selectedMatch.zones?.center || 33}%</span>
-                </div>
-                <div className="relative z-10 flex justify-between items-center bg-slate-950/70 backdrop-blur-sm px-2.5 py-1 rounded text-[11px]">
-                  <span className="text-slate-400">Carril Derecho</span>
-                  <span className="font-bold text-rose-400">{selectedMatch.zones?.right || 33}%</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Estadísticas Avanzadas */}
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-3.5 space-y-3">
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                <Crosshair className="w-3.5 h-3.5 text-sky-400" /> Métricas Técnico-Tácticas
-              </h3>
-
-              {selectedMatch.stats.length === 0 ? (
-                <p className="text-xs text-slate-400 py-3 text-center">
-                  {NOT_STARTED_STATUSES.includes(selectedMatch.status)
-                    ? 'Las estadísticas en vivo aparecerán cuando comience el encuentro.'
-                    : 'No hay desglose estadístico disponible para esta competición.'}
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {selectedMatch.stats.map((st, i) => {
-                    const hNum = parseFloat(String(st.home).replace('%', '')) || 0;
-                    const aNum = parseFloat(String(st.away).replace('%', '')) || 0;
-                    const total = hNum + aNum || 1;
-                    const homePct = Math.round((hNum / total) * 100);
-
-                    return (
-                      <div key={i} className="space-y-1">
-                        <div className="flex justify-between text-xs font-semibold">
-                          <span className="text-emerald-400">{st.home}</span>
-                          <span className="text-slate-300 font-medium">{st.type}</span>
-                          <span className="text-sky-400">{st.away}</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
-                          <div style={{ width: `${homePct}%` }} className="bg-emerald-500 h-full" />
-                          <div style={{ width: `${100 - homePct}%` }} className="bg-sky-500 h-full" />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ================= PESTAÑA 3: COPILOTO IA GLOBAL ================= */}
-        {activeTab === 'ai' && (
-          <div className="flex flex-col h-[calc(100vh-150px)]">
-            <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2">
-              {[
-                '¿Qué ajustes harías al descanso?',
-                'Explícame cómo defender un 1-4-4-2 en rombo',
-                'Analiza los partidos de la jornada cargados',
-                'Dame una tarea de entrenamiento para presión tras pérdida'
-              ].map((quick, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => askTacticalAI(quick, selectedMatch)}
-                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 rounded-full text-[11px] text-emerald-300 whitespace-nowrap transition"
-                >
-                  {quick}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-              {messages.map((msg) => (
-                <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
-                      msg.role === 'user'
-                        ? 'bg-emerald-600 text-white rounded-br-sm'
-                        : 'bg-[#0F172A] border border-slate-800 text-slate-200 rounded-bl-sm'
-                    }`}
-                  >
-                    {msg.matchContext && (
-                      <span className="block text-[10px] font-bold text-emerald-200 mb-1">
-                        📍 Contexto: {msg.matchContext}
-                      </span>
-                    )}
-                    {msg.text}
-
-                    {msg.role === 'ai' && msg.id !== 'welcome' && (
-                      <button
-                        onClick={() => saveAiToNotebook(msg.text)}
-                        className="mt-2.5 pt-2 border-t border-slate-800 w-full flex items-center justify-end gap-1 text-[10px] font-semibold text-emerald-400 hover:text-emerald-300"
-                      >
-                        <BookmarkCheck className="w-3.5 h-3.5" /> Guardar en mi Cuaderno
-                      </button>
-                    )}
-                  </div>
-                  <span className="text-[9px] text-slate-500 mt-1 px-1">{msg.timestamp}</span>
-                </div>
-              ))}
-
-              {isAiThinking && (
-                <div className="flex items-center gap-2 text-xs text-emerald-400 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2 w-fit">
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Analizando pizarra y estadísticas...
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                askTacticalAI(chatInput, selectedMatch);
-              }}
-              className="mt-2 flex gap-2"
-            >
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-slate-400">Fecha:</span>
               <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Pregunta sobre táctica, partidos o curso..."
-                className="flex-1 bg-[#0F172A] border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-emerald-500 outline-none"
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setQuickFilter('CUSTOM');
+                  loadFixturesByDate(e.target.value);
+                }}
+                className="bg-slate-900 border border-slate-700 text-emerald-400 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={isAiThinking || !chatInput.trim()}
-                className="p-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 rounded-xl transition"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* ================= PESTAÑA 4: CUADERNO DE ENTRENADOR ================= */}
-        {activeTab === 'notes' && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-white">Cuaderno Digital</h2>
-                <p className="text-[11px] text-slate-400">Apuntes tácticos y modelos de juego</p>
-              </div>
-              <button
-                onClick={() => setShowNoteForm(!showNoteForm)}
-                className="px-2.5 py-1.5 bg-emerald-500 text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1 shrink-0"
-              >
-                <Plus className="w-4 h-4" /> Apunte
-              </button>
             </div>
+          </div>
 
-            {showNoteForm && (
-              <form onSubmit={addManualNote} className="bg-[#0F172A] border border-slate-700 rounded-2xl p-3.5 space-y-2.5">
-                <input
-                  type="text"
-                  value={newNoteTitle}
-                  onChange={(e) => setNewNoteTitle(e.target.value)}
-                  placeholder="Título (ej. Salida de balón contra 2 puntas)"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-500"
-                />
-                <select
-                  value={newNoteCategory}
-                  onChange={(e) => setNewNoteCategory(e.target.value as Note['category'])}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-300 outline-none"
-                >
-                  <option value="Análisis Partido">Análisis Partido</option>
-                  <option value="Metodología / Curso">Metodología / Curso</option>
-                  <option value="Modelo de Juego">Modelo de Juego</option>
-                </select>
-                <textarea
-                  rows={4}
-                  value={newNoteContent}
-                  onChange={(e) => setNewNoteContent(e.target.value)}
-                  placeholder="Escribe tus observaciones tácticas..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-500"
-                />
-                <button type="submit" className="w-full py-2 bg-emerald-500 text-slate-950 font-bold rounded-lg text-xs">
-                  Guardar en el Cuaderno
-                </button>
-              </form>
+          <div className="grid grid-cols-4 gap-2 text-xs font-semibold">
+            <button
+              onClick={loadLiveFixtures}
+              className={`py-2 rounded-xl flex items-center justify-center gap-1.5 ${
+                quickFilter === 'LIVE' ? 'bg-rose-500 text-white font-bold' : 'bg-[#111827] border border-slate-800 text-rose-400'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-current animate-pulse" /> Vivo
+            </button>
+            <button
+              onClick={() => handleQuickDate(-1, 'YESTERDAY')}
+              className={`py-2 rounded-xl ${
+                quickFilter === 'YESTERDAY' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+              }`}
+            >
+              Ayer
+            </button>
+            <button
+              onClick={() => handleQuickDate(0, 'TODAY')}
+              className={`py-2 rounded-xl ${
+                quickFilter === 'TODAY' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+              }`}
+            >
+              Hoy
+            </button>
+            <button
+              onClick={() => handleQuickDate(1, 'TOMORROW')}
+              className={`py-2 rounded-xl ${
+                quickFilter === 'TOMORROW' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#111827] border border-slate-800 text-slate-300'
+              }`}
+            >
+              Mañana
+            </button>
+          </div>
+
+          <div className="relative">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar equipo, competición o país..."
+              className="w-full bg-[#111827] border border-slate-800 rounded-xl pl-9 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+            <span className="absolute left-3 top-2.5 text-slate-500 text-sm">🔍</span>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto pb-1 text-xs font-semibold">
+            {[
+              { id: 'ALL', label: 'Todos (Orden Top)' },
+              { id: 'PRO', label: 'Solo Primeros Equipos' },
+              { id: 'TOP_LEAGUES', label: 'Top Ligas & UEFA' },
+              { id: 'YOUTH', label: 'Cantera / Sub-19' }
+            ].map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setCategoryFilter(cat.id as any)}
+                className={`px-3 py-1.5 rounded-lg shrink-0 ${
+                  categoryFilter === cat.id ? 'bg-emerald-500 text-slate-950' : 'bg-[#111827] border border-slate-800 text-slate-300'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {fixturesError && <div className="bg-[#111827] border border-rose-500/40 rounded-xl p-4 text-xs text-rose-400">{fixturesError}</div>}
+
+          <div className="space-y-2.5">
+            {!loadingFixtures && filteredFixtures.length === 0 && (
+              <div className="bg-[#111827] border border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400">
+                No hay partidos disponibles para esta fecha o filtro.
+              </div>
             )}
 
-            <div className="space-y-2.5">
-              {notes.map((note) => (
-                <div key={note.id} className="bg-[#0F172A] border border-slate-800 rounded-2xl p-3.5 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
-                        {note.category}
-                      </span>
-                      <h3 className="font-bold text-xs text-white mt-1.5">{note.title}</h3>
+            {filteredFixtures.map((m) => {
+              const isLive = ['1H', '2H', 'HT', 'ET', 'P'].includes(m.fixture.status.short);
+              return (
+                <div
+                  key={m.fixture.id}
+                  onClick={() => openMatchWorkspace(m.fixture.id)}
+                  className="bg-[#111827] border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-3.5 transition cursor-pointer active:scale-[0.99]"
+                >
+                  <div className="flex justify-between items-center text-[11px] mb-2">
+                    <div className="flex items-center gap-1.5 truncate max-w-[75%]">
+                      <img src={m.league.logo} alt="" className="w-4 h-4 object-contain" />
+                      <span className="font-bold text-emerald-400 truncate">{m.league.name}</span>
+                      <span className="text-slate-500">· {m.league.country}</span>
                     </div>
-                    <button
-                      onClick={() => setNotes(notes.filter((n) => n.id !== note.id))}
-                      className="text-slate-500 hover:text-rose-400 p-1"
+                    <div>
+                      {isLive ? (
+                        <span className="text-rose-400 font-bold animate-pulse">{m.fixture.status.elapsed}&apos;</span>
+                      ) : m.fixture.status.short === 'NS' ? (
+                        <span className="text-slate-300">
+                          {new Date(m.fixture.date).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">{m.fixture.status.short}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-1.5 flex-1 pr-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <img src={m.teams.home.logo} alt="" className="w-5 h-5 object-contain" />
+                          <span className="text-sm font-semibold text-white">{m.teams.home.name}</span>
+                        </div>
+                        <span className="text-sm font-black text-white">{m.goals.home ?? '-'}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <img src={m.teams.away.logo} alt="" className="w-5 h-5 object-contain" />
+                          <span className="text-sm font-semibold text-white">{m.teams.away.name}</span>
+                        </div>
+                        <span className="text-sm font-black text-white">{m.goals.away ?? '-'}</span>
+                      </div>
+                    </div>
+                    <div className="pl-3 border-l border-slate-800 text-emerald-400 text-xs font-bold flex flex-col items-center">
+                      <span>PIZARRA</span>
+                      <span className="text-base">›</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </main>
+      )}
+
+      {/* VISTA 2: PIZARRA SOFASCORE */}
+      {activeTab === 'pizarra' && (
+        <main className="p-4 space-y-4">
+          {loadingMatch ? (
+            <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center text-xs text-emerald-400 font-bold">
+              Descargando alineaciones, estadísticas y telemetría...
+            </div>
+          ) : !selectedMatch ? (
+            <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center space-y-2">
+              <p className="text-slate-300 font-semibold text-sm">Ningún partido cargado en la pizarra</p>
+              <p className="text-slate-400 text-xs">Selecciona un encuentro en Partidos para abrir alineaciones y mapas de calor.</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 text-center space-y-3">
+                <div className="flex justify-between items-center text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
+                  <span className="truncate max-w-[70%] text-left">
+                    {selectedMatch.fixture.league.name} · {selectedMatch.fixture.league.round}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200">{selectedMatch.fixture.fixture.status.long}</span>
+                </div>
+                <div className="flex items-center justify-around">
+                  <div className="w-1/3 text-center">
+                    <img src={selectedMatch.fixture.teams.home.logo} alt="" className="w-11 h-11 mx-auto mb-1.5 object-contain" />
+                    <p className="font-bold text-xs sm:text-sm truncate">{selectedMatch.fixture.teams.home.name}</p>
+                    <p className="text-[11px] text-emerald-400 font-mono mt-0.5">{selectedMatch.lineups[0]?.formation || '-'}</p>
+                  </div>
+                  <div className="text-3xl font-black tracking-tight text-white">
+                    {selectedMatch.fixture.goals.home ?? 0} - {selectedMatch.fixture.goals.away ?? 0}
+                  </div>
+                  <div className="w-1/3 text-center">
+                    <img src={selectedMatch.fixture.teams.away.logo} alt="" className="w-11 h-11 mx-auto mb-1.5 object-contain" />
+                    <p className="font-bold text-xs sm:text-sm truncate">{selectedMatch.fixture.teams.away.name}</p>
+                    <p className="text-[11px] text-emerald-400 font-mono mt-0.5">{selectedMatch.lineups[1]?.formation || '-'}</p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setActiveTab('copiloto');
+                    setAiMode('MATCH');
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center justify-center gap-2"
+                >
+                  ✨ Analizar este partido con IA (Contexto Blindado)
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-xs font-bold">
+                {[
+                  { id: 'lineups', label: 'Alineaciones' },
+                  { id: 'heatmap', label: 'Mapa Calor' },
+                  { id: 'stats', label: 'Estadísticas' }
+                ].map((sub) => (
+                  <button
+                    key={sub.id}
+                    onClick={() => setPizarraSubtab(sub.id as any)}
+                    className={`py-2 rounded-xl ${
+                      pizarraSubtab === sub.id ? 'bg-emerald-500 text-slate-950' : 'bg-[#111827] border border-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* SUBTAB ALINEACIONES */}
+              {pizarraSubtab === 'lineups' && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-slate-400 text-center">Toca cualquier dorsal para abrir su ficha y mapa de calor individual</p>
+                  <div
+                    className="rounded-2xl h-[560px] w-full overflow-hidden relative border-2 border-white/20"
+                    style={{ background: 'linear-gradient(180deg, #064e3b 0%, #065f46 50%, #064e3b 100%)' }}
+                  >
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-35" viewBox="0 0 100 150" preserveAspectRatio="none">
+                      <rect x="2" y="2" width="96" height="146" fill="none" stroke="white" strokeWidth="0.6" />
+                      <line x1="2" y1="75" x2="98" y2="75" stroke="white" strokeWidth="0.6" />
+                      <circle cx="50" cy="75" r="12" fill="none" stroke="white" strokeWidth="0.6" />
+                      <rect x="22" y="2" width="56" height="22" fill="none" stroke="white" strokeWidth="0.6" />
+                      <rect x="22" y="126" width="56" height="22" fill="none" stroke="white" strokeWidth="0.6" />
+                    </svg>
+
+                    {selectedMatch.lineups.length < 2 ? (
+                      <div className="flex items-center justify-center h-full text-xs text-slate-200 px-6 text-center">
+                        Alineaciones oficiales aún no disponibles para este encuentro.
+                      </div>
+                    ) : (
+                      <div className="relative w-full h-full z-10">
+                        {selectedMatch.lineups.map((teamLineup: any, teamIdx: number) => {
+                          const isHome = teamIdx === 0;
+                          const rows: Record<number, any[]> = {};
+                          (teamLineup.startXI || []).forEach((item: any) => {
+                            const [r, c] = (item.player.grid || '1:1').split(':').map(Number);
+                            if (!rows[r]) rows[r] = [];
+                            rows[r].push({ ...item.player, col: c || 1 });
+                          });
+
+                          const rowKeys = Object.keys(rows)
+                            .map(Number)
+                            .sort((a, b) => a - b);
+                          const totalRows = rowKeys.length || 4;
+
+                          return rowKeys.map((rKey, rIdx) => {
+                            const rowPlayers = rows[rKey].sort((a, b) => a.col - b.col);
+                            const progress = totalRows > 1 ? rIdx / (totalRows - 1) : 0;
+                            const topPct = isHome ? 6 + progress * 39 : 92 - progress * 39;
+
+                            return rowPlayers.map((p, pIdx) => {
+                              const leftPct = ((pIdx + 1) / (rowPlayers.length + 1)) * 100;
+                              const telemetry = findPlayerTelemetry(p.id);
+                              const rating = telemetry?.statistics?.[0]?.games?.rating;
+
+                              return (
+                                <button
+                                  key={`${teamIdx}-${p.id}`}
+                                  onClick={() =>
+                                    setSelectedPlayer({
+                                      id: p.id,
+                                      name: p.name,
+                                      pos: p.pos,
+                                      grid: p.grid || '3:2',
+                                      isHome,
+                                      telemetry
+                                    })
+                                  }
+                                  style={{ top: `${topPct}%`, left: `${leftPct}%` }}
+                                  className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center active:scale-110 transition"
+                                >
+                                  <div
+                                    className={`relative w-8 h-8 rounded-full border-2 flex items-center justify-center font-black text-xs shadow-lg ${
+                                      isHome ? 'bg-slate-950 border-emerald-400 text-white' : 'bg-white border-sky-500 text-slate-950'
+                                    }`}
+                                  >
+                                    {p.number || '-'}
+                                    {rating && (
+                                      <span
+                                        className={`absolute -top-1.5 -right-2.5 text-[9px] font-black px-1 rounded ${
+                                          Number(rating) >= 7.5 ? 'bg-emerald-400 text-slate-950' : 'bg-amber-400 text-slate-950'
+                                        }`}
+                                      >
+                                        {Number(rating).toFixed(1)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="mt-0.5 px-1.5 rounded bg-black/75 text-[10px] font-semibold text-white max-w-[74px] truncate">
+                                    {p.name.split(' ').pop()}
+                                  </span>
+                                </button>
+                              );
+                            });
+                          });
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* BANQUILLOS */}
+                  {selectedMatch.lineups.length >= 2 && (
+                    <div className="grid grid-cols-2 gap-2 pt-2">
+                      {[0, 1].map((idx) => (
+                        <div key={idx} className="bg-[#111827] border border-slate-800 rounded-xl p-3">
+                          <p className={`text-[11px] font-bold mb-2 ${idx === 0 ? 'text-emerald-400' : 'text-sky-400'}`}>
+                            Suplentes {idx === 0 ? 'Local' : 'Visitante'}
+                          </p>
+                          <div className="space-y-1.5 text-xs">
+                            {(selectedMatch.lineups[idx].substitutes || []).map((s: any) => (
+                              <div
+                                key={s.player.id}
+                                onClick={() =>
+                                  setSelectedPlayer({
+                                    id: s.player.id,
+                                    name: s.player.name,
+                                    pos: s.player.pos,
+                                    grid: '3:3',
+                                    isHome: idx === 0,
+                                    telemetry: findPlayerTelemetry(s.player.id)
+                                  })
+                                }
+                                className="flex justify-between items-center py-1 border-b border-slate-800/60 cursor-pointer hover:text-emerald-400"
+                              >
+                                <span className="truncate">
+                                  <strong className="text-slate-400 mr-1">{s.player.number || '-'}</strong>
+                                  {s.player.name}
+                                </span>
+                                <span className="text-[10px] text-slate-500">{s.player.pos}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SUBTAB MAPA CALOR */}
+              {pizarraSubtab === 'heatmap' && (
+                <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-xs font-bold uppercase text-slate-300">Mapa de Calor Colectivo</h3>
+                    <select
+                      value={heatmapTeam}
+                      onChange={(e) => setHeatmapTeam(e.target.value as any)}
+                      className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-1 text-emerald-400 font-semibold"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <option value="home">{selectedMatch.fixture.teams.home.name}</option>
+                      <option value="away">{selectedMatch.fixture.teams.away.name}</option>
+                    </select>
+                  </div>
+                  <div
+                    className="rounded-xl h-80 relative overflow-hidden border-2 border-white/20"
+                    style={{ background: 'linear-gradient(180deg, #064e3b 0%, #065f46 50%, #064e3b 100%)' }}
+                  >
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-35" viewBox="0 0 100 150" preserveAspectRatio="none">
+                      <rect x="2" y="2" width="96" height="146" fill="none" stroke="white" strokeWidth="0.7" />
+                      <line x1="2" y1="75" x2="98" y2="75" stroke="white" strokeWidth="0.7" />
+                      <circle cx="50" cy="75" r="12" fill="none" stroke="white" strokeWidth="0.7" />
+                    </svg>
+                    <canvas ref={teamHeatmapCanvasRef} className="w-full h-full relative z-10" />
+                  </div>
+                </div>
+              )}
+
+              {/* SUBTAB ESTADÍSTICAS */}
+              {pizarraSubtab === 'stats' && (
+                <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3 text-xs">
+                  {selectedMatch.stats.length < 2 ? (
+                    <p className="text-slate-400 text-center py-4">Sin desglose estadístico disponible.</p>
+                  ) : (
+                    selectedMatch.stats[0].statistics.map((hs: any, i: number) => {
+                      const as = selectedMatch.stats[1].statistics[i];
+                      const hVal = hs.value ?? 0;
+                      const aVal = as?.value ?? 0;
+                      const hNum = parseFloat(String(hVal).replace('%', '')) || 0;
+                      const aNum = parseFloat(String(aVal).replace('%', '')) || 0;
+                      const total = hNum + aNum || 1;
+                      const hPct = Math.round((hNum / total) * 100);
+
+                      return (
+                        <div key={hs.type} className="space-y-1">
+                          <div className="flex justify-between font-semibold">
+                            <span className="text-emerald-400">{hVal}</span>
+                            <span className="text-slate-300">{hs.type}</span>
+                            <span className="text-sky-400">{aVal}</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
+                            <div style={{ width: `${hPct}%` }} className="bg-emerald-500 h-full" />
+                            <div style={{ width: `${100 - hPct}%` }} className="bg-sky-500 h-full" />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* VISTA 3: EVENTOS Y CLASIFICACIÓN */}
+      {activeTab === 'detalles' && (
+        <main className="p-4 space-y-4">
+          {!selectedMatch ? (
+            <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center space-y-2">
+              <p className="text-slate-300 font-semibold text-sm">Selecciona un partido primero</p>
+              <p className="text-slate-400 text-xs">Aquí verás los eventos minuto a minuto y la tabla de clasificación.</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h3 className="text-xs font-bold uppercase text-emerald-400 tracking-wider">Cronología del Encuentro</h3>
+                {selectedMatch.events.length === 0 ? (
+                  <p className="text-xs text-slate-400">No hay eventos registrados todavía.</p>
+                ) : (
+                  selectedMatch.events.map((e: any, idx: number) => (
+                    <div key={idx} className="flex items-center justify-between py-2 border-b border-slate-800/70 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-400 font-mono font-bold">{e.time.elapsed}&apos;</span>
+                        <span className="font-bold text-white">
+                          {e.type === 'Goal' ? '⚽' : e.type === 'Card' ? '🟨' : '🔄'} {e.player.name}
+                        </span>
+                        <span className="text-slate-400 text-[11px]">({e.detail})</span>
+                      </div>
+                      <span className="text-[11px] text-slate-400">{e.team.name}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h3 className="text-xs font-bold uppercase text-emerald-400 tracking-wider">Clasificación de la Competición</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="py-2">#</th>
+                        <th className="py-2">Equipo</th>
+                        <th className="py-2 text-center">PJ</th>
+                        <th className="py-2 text-center">DG</th>
+                        <th className="py-2 text-center font-bold text-white">PTS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {selectedMatch.standings.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-4 text-center text-slate-400">
+                            Clasificación no disponible para eliminatorias.
+                          </td>
+                        </tr>
+                      ) : (
+                        selectedMatch.standings.map((row: any) => {
+                          const isCurrent =
+                            row.team.id === selectedMatch.fixture.teams.home.id || row.team.id === selectedMatch.fixture.teams.away.id;
+                          return (
+                            <tr key={row.team.id} className={isCurrent ? 'bg-emerald-500/15 font-bold text-white' : 'text-slate-300'}>
+                              <td className="py-2">{row.rank}</td>
+                              <td className="py-2 flex items-center gap-1.5">
+                                <img src={row.team.logo} alt="" className="w-4 h-4 object-contain" />
+                                <span className="truncate max-w-[130px]">{row.team.name}</span>
+                              </td>
+                              <td className="py-2 text-center">{row.all.played}</td>
+                              <td className="py-2 text-center">{row.goalsDiff}</td>
+                              <td className="py-2 text-center font-black text-emerald-400">{row.points}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* VISTA 4: COPILOTO IA */}
+      {activeTab === 'copiloto' && (
+        <main className="flex flex-col h-[calc(100vh-130px)] p-4">
+          <div className="bg-[#111827] border border-slate-800 rounded-xl p-1.5 grid grid-cols-2 gap-1.5 mb-2.5 shrink-0">
+            <button
+              onClick={() => setAiMode('MATCH')}
+              className={`py-2 rounded-lg font-bold text-xs ${aiMode === 'MATCH' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}
+            >
+              🎯 Analista de Partido
+            </button>
+            <button
+              onClick={() => setAiMode('GENERAL')}
+              className={`py-2 rounded-lg font-bold text-xs ${aiMode === 'GENERAL' ? 'bg-emerald-500 text-slate-950' : 'text-slate-300'}`}
+            >
+              🧠 Consultor UEFA Pro
+            </button>
+          </div>
+
+          <div className="bg-emerald-950/50 border border-emerald-500/30 rounded-xl px-3 py-2 mb-2.5 text-xs text-emerald-300 flex justify-between items-center shrink-0">
+            <span className="truncate max-w-[72%]">
+              {aiMode === 'GENERAL'
+                ? 'Modo Metodología UEFA Pro (Conocimiento Táctico Libre)'
+                : selectedMatch
+                ? `🎯 ${selectedMatch.fixture.teams.home.name} ${selectedMatch.fixture.goals.home ?? 0}-${selectedMatch.fixture.goals.away ?? 0} ${selectedMatch.fixture.teams.away.name}`
+                : '⚠️ Selecciona un partido en Partidos para analizarlo'}
+            </span>
+            <button
+              onClick={() => (aiMode === 'MATCH' ? setChatHistoryMatch([]) : setChatHistoryGeneral([]))}
+              className="text-[11px] underline text-slate-400 shrink-0"
+            >
+              Reiniciar chat
+            </button>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto pb-2 mb-1 shrink-0 text-[11px]">
+            {(aiMode === 'MATCH'
+              ? ['Analiza claves tácticas y resultado real', '¿Qué ajustes harías al descanso?', 'Evalúa rendimiento por carriles y remates']
+              : ['¿Cómo defender un 1-4-3-3 en bloque medio?', 'Salida lavolpiana contra presión de 2 puntas', 'Principios de vigilancia ofensiva (rest defense)']
+            ).map((p) => (
+              <button
+                key={p}
+                onClick={() => sendAiMessage(p)}
+                className="px-3 py-1.5 rounded-lg bg-[#111827] border border-slate-800 text-slate-300 hover:border-emerald-500 shrink-0"
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2 text-sm">
+            {activeChatHistory.length === 0 ? (
+              <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 text-xs text-slate-400 text-center">
+                {aiMode === 'MATCH'
+                  ? 'Contexto blindado listo. Pregunta cualquier detalle táctico sobre el encuentro seleccionado.'
+                  : 'Consulta libre sobre táctica, sistemas de juego, entrenamientos o metodología UEFA.'}
+              </div>
+            ) : (
+              activeChatHistory.map((m, idx) =>
+                m.role === 'user' ? (
+                  <div key={idx} className="ml-auto max-w-[85%] bg-emerald-500 text-slate-950 font-semibold rounded-2xl rounded-br-sm px-3.5 py-2.5 text-xs">
+                    {m.text}
+                  </div>
+                ) : (
+                  <div
+                    key={idx}
+                    className="mr-auto max-w-[92%] bg-[#111827] border border-slate-800 rounded-2xl rounded-bl-sm p-3.5 text-xs text-slate-200 leading-relaxed space-y-2"
+                  >
+                    <div className="whitespace-pre-line">{m.text}</div>
+                    <button onClick={() => saveAiReplyToNotebook(m.text)} className="text-[11px] text-emerald-400 font-bold pt-1 block">
+                      📥 Guardar análisis en Cuaderno
                     </button>
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">{note.content}</p>
-                  <span className="block text-[10px] text-slate-500 text-right">{note.date}</span>
-                </div>
-              ))}
-            </div>
+                )
+              )
+            )}
+            {sendingAi && <div className="text-xs text-emerald-400 animate-pulse">Analizando pizarra y estadísticas...</div>}
+            <div ref={chatEndRef} />
           </div>
-        )}
-      </main>
 
-      {/* --- BARRA DE NAVEGACIÓN INFERIOR (4 COLUMNAS FIJAS EN VERTICAL) --- */}
-  <nav
-    style={{
-      position: 'fixed',
-      bottom: 0,
-      left: 0,
-      right: 0,
-      width: '100%',
-      maxWidth: '448px',
-      margin: '0 auto',
-      display: 'grid',
-      gridTemplateColumns: 'repeat(4, 1fr)',
-      backgroundColor: '#0B1120',
-      borderTop: '1px solid #1e293b',
-      padding: '8px 4px 12px 4px',
-      zIndex: 50
-    }}
-  >
-    <button
-      onClick={() => setActiveTab('live')}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
-      className={activeTab === 'live' ? 'text-emerald-400' : 'text-slate-400'}
-    >
-      <Activity className="w-4 h-4" />
-      <span style={{ fontSize: '10px', fontWeight: 600 }}>Directo</span>
-    </button>
+          <div className="pt-2 flex gap-2 shrink-0">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && sendAiMessage()}
+              placeholder="Escribe tu consulta táctica..."
+              className="flex-1 bg-[#111827] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+            />
+            <button onClick={() => sendAiMessage()} className="px-4 rounded-xl bg-emerald-500 text-slate-950 font-bold">
+              ➤
+            </button>
+          </div>
+        </main>
+      )}
 
-    <button
-      onClick={() => setActiveTab('match')}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
-      className={activeTab === 'match' ? 'text-emerald-400' : 'text-slate-400'}
-    >
-      <Crosshair className="w-4 h-4" />
-      <span style={{ fontSize: '10px', fontWeight: 600 }}>Pizarra</span>
-    </button>
+      {/* VISTA 5: CUADERNO DIGITAL */}
+      {activeTab === 'cuaderno' && (
+        <main className="p-4 space-y-4">
+          <div>
+            <h2 className="font-bold text-white text-base">Cuaderno Digital</h2>
+            <p className="text-xs text-slate-400">Repositorio de apuntes tácticos y modelos de juego</p>
+          </div>
 
-    <button
-      onClick={() => setActiveTab('ai')}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
-      className={activeTab === 'ai' ? 'text-emerald-400' : 'text-slate-400'}
-    >
-      <Brain className="w-4 h-4" />
-      <span style={{ fontSize: '10px', fontWeight: 600 }}>Copiloto</span>
-    </button>
+          <div className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+            <input
+              type="text"
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              placeholder="Título (ej. Presión tras pérdida en bloque alto)"
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
+            />
+            <select
+              value={noteTag}
+              onChange={(e) => setNoteTag(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-emerald-400 font-semibold"
+            >
+              <option value="Análisis de Partido">Análisis de Partido</option>
+              <option value="Modelo de Juego">Modelo de Juego</option>
+              <option value="Metodología / UEFA">Metodología / UEFA</option>
+            </select>
+            <textarea
+              rows={3}
+              value={noteBody}
+              onChange={(e) => setNoteBody(e.target.value)}
+              placeholder="Escribe tus observaciones tácticas..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"
+            />
+            <button onClick={saveManualNote} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">
+              + Guardar en Cuaderno
+            </button>
+          </div>
 
-    <button
-      onClick={() => setActiveTab('notes')}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px', background: 'none', border: 'none' }}
-      className={activeTab === 'notes' ? 'text-emerald-400' : 'text-slate-400'}
-    >
-      <BookOpen className="w-4 h-4" />
-      <span style={{ fontSize: '10px', fontWeight: 600 }}>Cuaderno</span>
-    </button>
-  </nav>
+          <div className="space-y-3">
+            {notes.length === 0 ? (
+              <div className="bg-[#111827] border border-slate-800 rounded-xl p-6 text-center text-xs text-slate-400">
+                Tu cuaderno está vacío. Crea un apunte arriba o guarda una respuesta de la IA.
+              </div>
+            ) : (
+              notes.map((n) => (
+                <div key={n.id} className="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{n.tag}</span>
+                    <button onClick={() => deleteNote(n.id)} className="text-slate-500 hover:text-rose-400 text-xs">
+                      🗑️
+                    </button>
+                  </div>
+                  <h3 className="font-bold text-sm text-white">{n.title}</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line">{n.body}</p>
+                  <p className="text-[10px] text-slate-500 text-right">{n.date}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* MODAL DE JUGADOR ESTILO SOFASCORE */}
+      {selectedPlayer && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+          <div className="bg-[#111827] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            {(() => {
+              const st = selectedPlayer.telemetry?.statistics?.[0] || {};
+              const rating = st.games?.rating ? Number(st.games.rating).toFixed(1) : 'N/D';
+              const metrics = [
+                { label: 'Goles / Asist.', val: `${st.goals?.total ?? 0} / ${st.goals?.assists ?? 0}` },
+                { label: 'Tiros (Puerta)', val: `${st.shots?.total ?? 0} (${st.shots?.on ?? 0})` },
+                { label: 'Pases (Precisión)', val: `${st.passes?.total ?? 0} (${st.passes?.accuracy ?? '-'}%)` },
+                { label: 'Pases Clave', val: st.passes?.key ?? 0 },
+                { label: 'Regates Éxito', val: `${st.dribbles?.success ?? 0}/${st.dribbles?.attempts ?? 0}` },
+                { label: 'Duelos Ganados', val: `${st.duels?.won ?? 0}/${st.duels?.total ?? 0}` },
+                { label: 'Entradas / Interc.', val: `${st.tackles?.total ?? 0} / ${st.tackles?.interceptions ?? 0}` },
+                { label: 'Faltas Com/Rec', val: `${st.fouls?.committed ?? 0} / ${st.fouls?.drawn ?? 0}` },
+                { label: 'Paradas (POR)', val: st.goals?.saves ?? 0 }
+              ];
+
+              return (
+                <>
+                  <div className="flex justify-between items-start">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={selectedPlayer.telemetry?.player?.photo || 'https://media.api-sports.io/football/players/0.png'}
+                        alt=""
+                        className="w-12 h-12 rounded-full bg-slate-800 object-cover border border-slate-600"
+                      />
+                      <div>
+                        <h3 className="font-bold text-white text-base">{selectedPlayer.name}</h3>
+                        <p className="text-xs text-slate-400">
+                          Posición: {selectedPlayer.pos || 'N/D'} · Minutos: {st.games?.minutes ?? 0}&apos;
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-black text-sm">{rating}</span>
+                      <button onClick={() => setSelectedPlayer(null)} className="p-1.5 text-slate-400 hover:text-white">
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between items-center mb-1.5">
+                      <p className="text-[11px] font-bold uppercase text-slate-400">Mapa de Calor Individual</p>
+                      <span className="text-[10px] text-emerald-400">Ataque →</span>
+                    </div>
+                    <div
+                      className="rounded-xl h-44 relative overflow-hidden border-2 border-white/20"
+                      style={{ background: 'linear-gradient(180deg, #064e3b 0%, #065f46 50%, #064e3b 100%)' }}
+                    >
+                      <svg className="absolute inset-0 w-full h-full opacity-30 pointer-events-none" viewBox="0 0 150 100" preserveAspectRatio="none">
+                        <rect x="2" y="2" width="146" height="96" fill="none" stroke="white" strokeWidth="0.8" />
+                        <line x1="75" y1="2" x2="75" y2="98" stroke="white" strokeWidth="0.8" />
+                        <circle cx="75" cy="50" r="14" fill="none" stroke="white" strokeWidth="0.8" />
+                        <rect x="2" y="22" width="22" height="56" fill="none" stroke="white" strokeWidth="0.8" />
+                        <rect x="126" y="22" width="22" height="56" fill="none" stroke="white" strokeWidth="0.8" />
+                      </svg>
+                      <canvas ref={playerHeatmapCanvasRef} className="w-full h-full relative z-10" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    {metrics.map((m) => (
+                      <div key={m.label} className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5">
+                        <p className="text-[10px] text-slate-400">{m.label}</p>
+                        <p className="text-sm font-bold text-white mt-0.5">{m.val}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* NAVEGACIÓN INFERIOR */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#090d16]/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 py-2 text-[10px] font-semibold">
+        {[
+          { id: 'partidos', icon: '📅', label: 'Partidos' },
+          { id: 'pizarra', icon: '🏟️', label: 'Pizarra' },
+          { id: 'detalles', icon: '📊', label: 'Eventos' },
+          { id: 'copiloto', icon: '🤖', label: 'Copiloto' },
+          { id: 'cuaderno', icon: '📓', label: 'Cuaderno' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id as any)}
+            className={`flex flex-col items-center gap-1 ${activeTab === tab.id ? 'text-emerald-400' : 'text-slate-400'}`}
+          >
+            <span className="text-base">{tab.icon}</span>
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }
