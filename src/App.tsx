@@ -1079,7 +1079,8 @@ Reglas de respuesta:
       </main>
 
       {/* --- BARRA DE NAVEGACIÓN INFERIOR (4 COLUMNAS FIJAS EN VERTICAL) --- */}
-      <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0B1120]/95 backdrop-blur-lg border-t border-slate-800 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 z-40">
+      <nav style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
+           className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0B1120]/95 backdrop-blur-lg border-t border-slate-800 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] grid grid-cols-4 z-40">
         <button
           onClick={() => setActiveTab('live')}
           className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
