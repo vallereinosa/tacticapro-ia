@@ -179,8 +179,8 @@ const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas 
 export default function App() {
   // Configuración Motor IA
   const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
-  const [aiModel, setAiModel] = useState<'gemini-2.5-flash' | 'gemini-2.5-pro'>(
-    () => (localStorage.getItem('tp_ai_model') as any) || 'gemini-2.5-flash'
+  const [aiModel, setAiModel] = useState<'gemini-3.5-flash' | 'gemini-3.5-pro'>(
+    () => (localStorage.getItem('tp_ai_model') as any) || 'gemini-3.5-flash'
   );
   const [aiCustomDna, setAiCustomDna] = useState<string>(() => localStorage.getItem('tp_ai_dna') || DEFAULT_AI_DNA);
   const [showSettings, setShowSettings] = useState<boolean>(!localStorage.getItem('tp_gemini_key'));
@@ -653,7 +653,7 @@ TEXTO BRUTO:
 ${rawScoutPaste}`;
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -878,8 +878,8 @@ ${rawScoutPaste}`;
                 onChange={(e) => setAiModel(e.target.value as any)}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-emerald-400 font-bold"
               >
-                <option value="gemini-2.5-flash">⚡ Gemini 2.5 Flash (Rápido · Uso Diario Ilimitado)</option>
-                <option value="gemini-2.5-pro">🧠 Gemini 2.5 Pro (Análisis Táctico Profundo)</option>
+                <option value="gemini-3.5-flash">⚡ Gemini 2.5 Flash (Rápido · Uso Diario Ilimitado)</option>
+                <option value="gemini-3.5-pro">🧠 Gemini 2.5 Pro (Análisis Táctico Profundo)</option>
               </select>
             </div>
             <button
