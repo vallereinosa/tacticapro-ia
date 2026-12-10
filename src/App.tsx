@@ -38,8 +38,8 @@ interface ScoutFolderNode {
 
 interface ScoutPlayer {
   id: number;
-  folder: string; // Liga / Categoría
-  teamFolder: string; // Subcarpeta Equipo (o '' si va en la raíz de la liga)
+  folder: string;
+  teamFolder: string;
   name: string;
   club: string;
   age: string;
@@ -186,12 +186,58 @@ const DEFAULT_SCOUT_TREE: ScoutFolderNode[] = [
 const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas y Reflexiones', 'Balón Parado'];
 
 // ============================================================================
+// HELPER DE PETICIÓN A GEMINI CON RESPALDO AUTOMÁTICO
+// ============================================================================
+async function requestGeminiWithFallback(apiKey: string, preferredModel: string, payload: object) {
+  const modelsToTry = Array.from(new Set([preferredModel.trim(), 'gemini-3.5-flash-lite', 'gemini-3-flash-preview']));
+  let lastError = 'Error desconocido en Gemini';
+
+  for (const modelName of modelsToTry) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    const data = await res.json();
+    if (res.ok) {
+      return { data, usedModel: modelName };
+    }
+
+    lastError = data?.error?.message || `Error HTTP ${res.status}`;
+    // Si está saturado o retirado, pasa automáticamente al siguiente modelo de respaldo
+    const isTransientOrDeprecated =
+      res.status === 503 ||
+      res.status === 429 ||
+      res.status === 404 ||
+      lastError.toLowerCase().includes('high demand') ||
+      lastError.toLowerCase().includes('no longer available');
+
+    if (!isTransientOrDeprecated) {
+      throw new Error(lastError);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+// ============================================================================
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function App() {
-  // Configuración Motor IA (Gemini 3)
+  // Configuración Motor IA (Migra automáticamente modelos antiguos a gemini-3.5-flash-lite)
   const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
-  const [aiModel, setAiModel] = useState<string>(() => localStorage.getItem('tp_ai_model') || 'gemini-3-flash-preview');
+  const [aiModel, setAiModel] = useState<string>(() => {
+    const saved = localStorage.getItem('tp_ai_model') || '';
+    if (!saved || saved.includes('2.5') || saved === 'gemini-3-pro-preview') {
+      localStorage.setItem('tp_ai_model', 'gemini-3.5-flash-lite');
+      return 'gemini-3.5-flash-lite';
+    }
+    return saved;
+  });
   const [aiCustomDna, setAiCustomDna] = useState<string>(() => localStorage.getItem('tp_ai_dna') || DEFAULT_AI_DNA);
   const [showSettings, setShowSettings] = useState<boolean>(!localStorage.getItem('tp_gemini_key'));
   const [showDnaEditor, setShowDnaEditor] = useState<boolean>(false);
@@ -251,7 +297,6 @@ export default function App() {
   const [scoutSortAlpha, setScoutSortAlpha] = useState<boolean>(true);
   const [scoutSearch, setScoutSearch] = useState<string>('');
 
-  // Crear nueva carpeta de liga o subcarpeta de equipo
   const [folderCreatorMode, setFolderCreatorMode] = useState<'NONE' | 'LEAGUE' | 'TEAM'>('NONE');
   const [newFolderInput, setNewFolderInput] = useState<string>('');
 
@@ -498,33 +543,19 @@ ${recentFreeNotes}`;
     setIsAiLoading(true);
 
     try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            system_instruction: {
-              parts: [{ text: buildFullCoachSystemInstruction() }]
-            },
-            contents: updatedHistory.map((m) => ({
-              role: m.role,
-              parts: [{ text: m.text }]
-            })),
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 2048
-            }
-          })
+      const { data } = await requestGeminiWithFallback(geminiKey, aiModel, {
+        system_instruction: {
+          parts: [{ text: buildFullCoachSystemInstruction() }]
+        },
+        contents: updatedHistory.map((m) => ({
+          role: m.role,
+          parts: [{ text: m.text }]
+        })),
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 2048
         }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        const apiMsg = data?.error?.message || `Error HTTP ${response.status}`;
-        throw new Error(apiMsg);
-      }
+      });
 
       const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!replyText) {
@@ -533,7 +564,7 @@ ${recentFreeNotes}`;
 
       setChatHistory([...updatedHistory, { role: 'model', text: replyText }]);
     } catch (err: any) {
-      setAiError(`Fallo en motor IA (${aiModel}): ${err.message}`);
+      setAiError(`Fallo en motor IA: ${err.message}`);
     } finally {
       setIsAiLoading(false);
     }
@@ -611,20 +642,10 @@ Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructu
   }
 ]`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
-          })
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message || 'Error consultando radar IA');
+      const { data } = await requestGeminiWithFallback(geminiKey, aiModel, {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+      });
 
       const parsed = JSON.parse(data.candidates[0].content.parts[0].text);
       if (Array.isArray(parsed)) {
@@ -692,20 +713,10 @@ Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructu
 TEXTO BRUTO:
 ${rawScoutPaste}`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel.trim())}:generateContent?key=${encodeURIComponent(geminiKey.trim())}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' }
-          })
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error?.message || 'Error analizando texto');
+      const { data } = await requestGeminiWithFallback(geminiKey, aiModel, {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json' }
+      });
 
       const parsed = JSON.parse(data.candidates[0].content.parts[0].text);
       setScName(parsed.name || '');
@@ -864,7 +875,6 @@ ${rawScoutPaste}`;
 
   const qScout = scoutSearch.toLowerCase().trim();
 
-  // Coincidencias de carpetas/equipos cuando hay búsqueda activa
   const matchingFoldersAndTeams = qScout
     ? scoutTree.flatMap((node) => {
         const matches: { league: string; team?: string }[] = [];
@@ -921,7 +931,7 @@ ${rawScoutPaste}`;
                 PRO COACH
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">Pizarra · Gemini 3 · Scouting · Apuntes</p>
+            <p className="text-[11px] text-slate-400">Pizarra · Gemini 3.5 · Scouting · Apuntes</p>
           </div>
         </div>
         <button
@@ -933,12 +943,12 @@ ${rawScoutPaste}`;
         </button>
       </header>
 
-      {/* MODAL CONFIGURACIÓN MOTOR IA (GEMINI 3) */}
+      {/* MODAL CONFIGURACIÓN MOTOR IA */}
       {showSettings && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#111827] border border-slate-800 w-full max-w-md rounded-2xl p-5 space-y-4">
             <div className="flex justify-between items-center">
-              <h2 className="font-bold text-white text-sm">Configuración del Motor IA (Gemini 3)</h2>
+              <h2 className="font-bold text-white text-sm">Configuración del Motor IA</h2>
               <button onClick={() => setShowSettings(false)} className="text-slate-400 text-xs px-2 py-1">
                 Cerrar ✕
               </button>
@@ -960,9 +970,9 @@ ${rawScoutPaste}`;
                 onChange={(e) => setAiModel(e.target.value)}
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-emerald-400 font-bold mb-2"
               >
-                <option value="gemini-3-flash-preview">⚡ Gemini 3 Flash (Rápido · Recomendado)</option>
-                <option value="gemini-3-pro-preview">🧠 Gemini 3 Pro (Análisis Táctico Máximo)</option>
-                <option value="gemini-2.5-flash">⚙️ Gemini 2.5 Flash (Respaldo Estable)</option>
+                <option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash-Lite (Rápido · Estable)</option>
+                <option value="gemini-3.1-pro-preview">🧠 Gemini 3.1 Pro (Análisis Táctico Profundo)</option>
+                <option value="gemini-3-flash-preview">🔥 Gemini 3 Flash (Preview)</option>
               </select>
               <input
                 type="text"
@@ -1371,7 +1381,6 @@ ${rawScoutPaste}`;
       ====================================================================== */}
       {activeTab === 'scouting' && (
         <main className="p-4 space-y-3.5">
-          {/* Cabecera y Botones Principales */}
           <div className="flex justify-between items-center gap-2">
             <div>
               <h2 className="font-bold text-white text-base">Scouting · Ligas y Equipos</h2>
@@ -1406,7 +1415,7 @@ ${rawScoutPaste}`;
             </div>
           </div>
 
-          {/* BUSCADOR INSTANTÁNEO DE JUGADORES, EQUIPOS Y CARPETAS */}
+          {/* BUSCADOR INSTANTÁNEO */}
           <div className="relative">
             <input
               type="text"
@@ -1425,7 +1434,6 @@ ${rawScoutPaste}`;
             )}
           </div>
 
-          {/* Accesos directos a carpetas/equipos encontrados si hay búsqueda */}
           {qScout && matchingFoldersAndTeams.length > 0 && (
             <div className="flex gap-1.5 overflow-x-auto pb-1 text-[11px]">
               {matchingFoldersAndTeams.map((m, idx) => (
@@ -1489,7 +1497,7 @@ ${rawScoutPaste}`;
               </button>
             </div>
 
-            {/* NIVEL 2: SUBCARPETAS DE EQUIPOS DENTRO DE LA LIGA SELECCIONADA */}
+            {/* NIVEL 2: SUBCARPETAS DE EQUIPOS */}
             {selectedLeague !== 'TODAS' && (
               <div className="bg-[#111827]/70 border border-slate-800/80 rounded-xl p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
@@ -1539,7 +1547,6 @@ ${rawScoutPaste}`;
               </div>
             )}
 
-            {/* Input para crear Liga o Subcarpeta de Equipo */}
             {folderCreatorMode !== 'NONE' && (
               <div className="flex gap-2 bg-[#111827] border border-emerald-500/40 p-2.5 rounded-xl">
                 <input
