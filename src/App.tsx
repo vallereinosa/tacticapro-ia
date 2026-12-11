@@ -187,6 +187,9 @@ const DEFAULT_SCOUT_TREE: ScoutFolderNode[] = [
 
 const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas y Reflexiones', 'Balón Parado'];
 
+const DEFAULT_GEMINI_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
+const DEFAULT_GROQ_KEY = import.meta.env.VITE_GROQ_API_KEY || '2e7b8d7cbac31c28a324d3f5aacacfe809db4d5fa96dd0e81e6c12e6ddbfbe71';
+
 // ============================================================================
 // MOTOR IA HÍBRIDO EN CASCADA: GEMINI -> GROQ
 // ============================================================================
@@ -212,6 +215,7 @@ async function callHybridAiEngine(req: HybridAiRequest): Promise<{ text: string;
 
   let lastError = 'No se pudo obtener respuesta de los motores IA.';
 
+  // 1. PRIORIDAD: GEMINI (todos los modelos gratuitos en cascada)
   if (hasGemini) {
     const geminiModels = Array.from(
       new Set([preferredGeminiModel.trim(), 'gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-3.1-pro-preview'].filter(Boolean))
@@ -260,6 +264,7 @@ async function callHybridAiEngine(req: HybridAiRequest): Promise<{ text: string;
     }
   }
 
+  // 2. RESPALDO AUTOMÁTICO: GROQ
   if (hasGroq) {
     const groqModels = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
     const openAiMessages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
@@ -363,9 +368,8 @@ async function searchTheSportsDbPlayers(query: string): Promise<AiScoutCandidate
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function App() {
-  // Configuración Motor IA Dual
-  const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || '');
-  const [groqKey, setGroqKey] = useState<string>(() => localStorage.getItem('tp_groq_key') || '');
+  const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem('tp_gemini_key') || DEFAULT_GEMINI_KEY);
+  const [groqKey, setGroqKey] = useState<string>(() => localStorage.getItem('tp_groq_key') || DEFAULT_GROQ_KEY);
   const [aiModel, setAiModel] = useState<string>(() => {
     const saved = localStorage.getItem('tp_ai_model') || '';
     if (!saved || saved.includes('2.5') || saved === 'gemini-3-pro-preview') {
@@ -375,10 +379,9 @@ export default function App() {
     return saved;
   });
   const [aiCustomDna, setAiCustomDna] = useState<string>(() => localStorage.getItem('tp_ai_dna') || DEFAULT_AI_DNA);
-  const [showSettings, setShowSettings] = useState<boolean>(!localStorage.getItem('tp_gemini_key') && !localStorage.getItem('tp_groq_key'));
+  const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showDnaEditor, setShowDnaEditor] = useState<boolean>(false);
 
-  // Navegación superior condensada (estilo A2)
   const [activeTab, setActiveTab] = useState<'pizarra' | 'mister' | 'scouting' | 'modelo' | 'apuntes'>('pizarra');
 
   // --------------------------------------------------------------------------
@@ -417,7 +420,7 @@ export default function App() {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // --------------------------------------------------------------------------
-  // 3. SCOUTING COMPACTO (ESTILO B2)
+  // 3. SCOUTING COMPACTO
   // --------------------------------------------------------------------------
   const [scoutTree, setScoutTree] = useState<ScoutFolderNode[]>(() => {
     try {
@@ -840,7 +843,7 @@ REGLAS OBLIGATORIAS:
         setRadarStatusMsg('Base Deportiva Abierta (sin consumo de cuota IA).');
       }
     } else {
-      setRadarStatusMsg('Sin resultados directos. Prueba con el nombre completo o añade clave Groq en ⚙️.');
+      setRadarStatusMsg('Sin resultados directos. Prueba con el nombre completo.');
     }
 
     setAiScoutLoading(false);
@@ -1135,9 +1138,8 @@ ${rawScoutPaste}`;
 
   return (
     <div className="min-h-[100dvh] bg-[#121417] text-stone-100 pb-6 select-none font-sans">
-      {/* CABECERA COMPACTA CON PESTAÑAS FINAS CONDENSADAS ARRIBA (ESTILO A2) */}
+      {/* CABECERA COMPACTA CON PESTAÑAS FINAS CONDENSADAS ARRIBA */}
       <header className="sticky top-0 z-30 bg-[#121417]/95 backdrop-blur border-b border-stone-800/90 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        {/* Fila superior: marca + badge + ajuste compacto */}
         <div className="px-3.5 py-1.5 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="font-black text-xs tracking-wider text-stone-100 uppercase">
@@ -1162,7 +1164,6 @@ ${rawScoutPaste}`;
           </button>
         </div>
 
-        {/* Pestañas finas condensadas */}
         <nav className="grid grid-cols-5 px-2 text-[11px] font-semibold border-t border-stone-800/60">
           {[
             { id: 'pizarra', label: 'Pizarra' },
@@ -1225,7 +1226,7 @@ ${rawScoutPaste}`;
 
             <div className="space-y-1 pt-1 border-t border-stone-800">
               <div className="flex justify-between items-center">
-                <label className="text-[11px] font-semibold text-emerald-400">2. Groq Respaldo (Opcional, Gratis)</label>
+                <label className="text-[11px] font-semibold text-emerald-400">2. Groq Respaldo (Automático)</label>
                 <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-[10px] text-amber-400 underline">
                   Clave gsk_ →
                 </a>
@@ -1255,11 +1256,10 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 1: PIZARRA TÁCTICA COMPACTA (ESTILO A2)
+          PESTAÑA 1: PIZARRA TÁCTICA COMPACTA
       ====================================================================== */}
       {activeTab === 'pizarra' && (
         <main className="p-2.5 space-y-2">
-          {/* Barra única condensada de herramientas + sistemas */}
           <div className="flex items-center justify-between gap-1 bg-[#181b20] border border-stone-800 rounded-lg px-2 py-1 text-[11px]">
             <div className="flex items-center gap-1">
               <button
@@ -1332,7 +1332,7 @@ ${rawScoutPaste}`;
             </div>
           </div>
 
-          {/* CÉSPED DE ALTA VISIBILIDAD (CON FICHAS COMPACTAS) */}
+          {/* CÉSPED CON FICHAS COMPACTAS SIN CORTE DE TEXTO */}
           <div
             ref={pitchRef}
             onPointerDown={handlePointerDownPitch}
@@ -1407,7 +1407,7 @@ ${rawScoutPaste}`;
                 className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-grab active:scale-110 z-10"
               >
                 <div
-                  className={`w-6 h-6 rounded-full border-[1.5px] flex items-center justify-center font-bold text-[8.5px] tracking-tight shadow ${
+                  className={`w-6 h-6 rounded-full border-[1.5px] flex items-center justify-center font-extrabold text-[7.5px] leading-none tracking-tighter whitespace-nowrap shadow ${
                     t.team === 'home'
                       ? 'bg-[#121417] border-amber-400 text-amber-300'
                       : 'bg-stone-200 border-stone-500 text-stone-950'
@@ -1419,7 +1419,6 @@ ${rawScoutPaste}`;
             ))}
           </div>
 
-          {/* Botones inferiores compactos */}
           <div className="grid grid-cols-2 gap-1.5">
             <button
               onClick={() => setShowSaveBoardModal(true)}
@@ -1497,11 +1496,11 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 2: EL MÍSTER IA (COMPACTO)
+          PESTAÑA 2: EL MÍSTER IA (BARRA DE CONSULTA FIJA ABAJO CON SAFE-AREA)
       ====================================================================== */}
       {activeTab === 'mister' && (
-        <main className="flex flex-col h-[calc(100dvh-95px)] p-3">
-          <div className="flex justify-between items-center mb-2 shrink-0">
+        <main className="p-3 pb-24 space-y-2">
+          <div className="flex justify-between items-center">
             <div>
               <h2 className="font-bold text-xs text-stone-100 uppercase tracking-wider">Míster IA · Sala Técnica</h2>
               <p className="text-[10px] text-amber-400">
@@ -1524,7 +1523,7 @@ ${rawScoutPaste}`;
           </div>
 
           {showDnaEditor && (
-            <div className="bg-[#181b20] border border-amber-500/40 rounded-lg p-3 mb-2 space-y-2 shrink-0">
+            <div className="bg-[#181b20] border border-amber-500/40 rounded-lg p-3 space-y-2">
               <div className="flex justify-between items-center">
                 <span className="text-[11px] font-bold text-amber-400">🧬 Instrucciones Maestras</span>
                 <button onClick={() => setAiCustomDna(DEFAULT_AI_DNA)} className="text-[10px] text-stone-400 underline">
@@ -1549,7 +1548,7 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          <div className="flex gap-1.5 overflow-x-auto pb-1.5 mb-1.5 shrink-0 text-[10px]">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 text-[10px]">
             {[
               {
                 label: '🎯 Reto min 60',
@@ -1575,17 +1574,17 @@ ${rawScoutPaste}`;
           </div>
 
           {aiError && (
-            <div className="bg-rose-950/60 border border-rose-500/40 rounded p-2.5 mb-2 text-[11px] text-rose-300 shrink-0">
+            <div className="bg-rose-950/60 border border-rose-500/40 rounded p-2.5 text-[11px] text-rose-300">
               {aiError}
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 pb-2">
+          <div className="space-y-2.5 pt-1">
             {chatHistory.length === 0 ? (
               <div className="bg-[#181b20] border border-stone-800/80 rounded-lg p-4 text-xs text-stone-300 space-y-1.5 leading-relaxed">
                 <p className="font-bold text-amber-400">Sala de análisis lista.</p>
                 <p className="text-[11px] text-stone-400">
-                  Agota automáticamente toda la cuota de Gemini y cambia solo a Groq si añades su clave gratuita en ⚙️.
+                  Motor Dual activo: prioriza Gemini y cambia automáticamente a Groq si se agota la cuota diaria.
                 </p>
               </div>
             ) : (
@@ -1633,28 +1632,30 @@ ${rawScoutPaste}`;
             <div ref={chatEndRef} />
           </div>
 
-          <div className="pt-1.5 flex gap-1.5 shrink-0">
-            <input
-              type="text"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && callCoachAi()}
-              placeholder="Consulta táctica o ajuste de sistema..."
-              className="flex-1 bg-[#181b20] border border-stone-800 rounded-lg px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
-            />
-            <button onClick={() => callCoachAi()} className="px-3.5 rounded-lg bg-amber-500 text-stone-950 font-bold text-xs">
-              ➤
-            </button>
+          {/* BARRA FIJA INFERIOR ELEVADA PARA NO CHOCAR CON EL INDICADOR DE INICIO DEL MÓVIL */}
+          <div className="fixed bottom-0 inset-x-0 z-20 bg-[#121417]/95 backdrop-blur border-t border-stone-800/90 px-3 pt-2 pb-[max(1.1rem,calc(env(safe-area-inset-bottom)+0.5rem))]">
+            <div className="flex gap-1.5 max-w-2xl mx-auto">
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && callCoachAi()}
+                placeholder="Consulta táctica o ajuste de sistema..."
+                className="flex-1 bg-[#181b20] border border-stone-700 rounded-lg px-3 py-2 text-xs text-stone-100 focus:border-amber-500 focus:outline-none"
+              />
+              <button onClick={() => callCoachAi()} className="px-3.5 rounded-lg bg-amber-500 text-stone-950 font-bold text-xs">
+                ➤
+              </button>
+            </div>
           </div>
         </main>
       )}
 
       {/* =====================================================================
-          PESTAÑA 3: SCOUTING DE ALTA DENSIDAD (ESTILO B2)
+          PESTAÑA 3: SCOUTING DE ALTA DENSIDAD
       ====================================================================== */}
       {activeTab === 'scouting' && (
         <main className="p-3 space-y-2.5">
-          {/* Buscador delgado estilo B2 */}
           <div className="relative">
             <input
               type="text"
@@ -1691,7 +1692,7 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* Fila 1 de chips finos: Ligas */}
+          {/* Fila 1: Ligas */}
           <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10.5px] font-medium">
             <button
               onClick={() => {
@@ -1739,7 +1740,7 @@ ${rawScoutPaste}`;
             </button>
           </div>
 
-          {/* Fila 2 de chips finos: Equipos (si hay liga seleccionada) */}
+          {/* Fila 2: Equipos */}
           {selectedLeague !== 'TODAS' && (
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10.5px] font-medium">
               <button
@@ -1805,7 +1806,7 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* Barra de acciones compacta (Radar IA | + Nueva Ficha | A-Z) */}
+          {/* Barra de acciones compacta */}
           <div className="flex items-center justify-between gap-1.5 pt-0.5">
             <div className="flex items-center gap-1.5">
               <button
@@ -2108,7 +2109,7 @@ ${rawScoutPaste}`;
             </div>
           )}
 
-          {/* LISTADO COMPACTO DE FILAS ESTILO B2 (CON MICRO-BARRAS Y NOTA EN VERDE/ÁMBAR) */}
+          {/* LISTADO COMPACTO DE FILAS */}
           <div className="divide-y divide-stone-800/80 border-t border-b border-stone-800/80">
             {filteredScouts.length === 0 ? (
               <div className="py-8 text-center text-xs text-stone-500">
@@ -2126,7 +2127,6 @@ ${rawScoutPaste}`;
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      {/* Columna izquierda: Nombre, Club, Edad, Pie y Estado */}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <h3 className="font-bold text-xs text-stone-100 uppercase tracking-wide truncate">{s.name}</h3>
@@ -2153,7 +2153,6 @@ ${rawScoutPaste}`;
                         </div>
                       </div>
 
-                      {/* Columna derecha: Micro-barras horizontales + Nota media + Botones */}
                       <div className="flex items-center gap-2.5 shrink-0">
                         <div className="space-y-0.5 w-24">
                           {(
@@ -2213,7 +2212,7 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 4: MODELO DE JUEGO (COMPACTO)
+          PESTAÑA 4: MODELO DE JUEGO
       ====================================================================== */}
       {activeTab === 'modelo' && (
         <main className="p-3 space-y-3">
@@ -2293,7 +2292,7 @@ ${rawScoutPaste}`;
       )}
 
       {/* =====================================================================
-          PESTAÑA 5: CUADERNOS Y APUNTES LIBRES (COMPACTO)
+          PESTAÑA 5: CUADERNOS Y APUNTES LIBRES
       ====================================================================== */}
       {activeTab === 'apuntes' && (
         <main className="p-3 space-y-2.5">
