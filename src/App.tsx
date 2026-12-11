@@ -188,7 +188,7 @@ const DEFAULT_NOTEBOOKS = ['Análisis de Partidos', 'Apuntes Tácticos', 'Ideas 
 // ============================================================================
 // HELPER DE PETICIÓN A GEMINI CON RESPALDO AUTOMÁTICO
 // ============================================================================
-async function requestGeminiWithFallback(apiKey: string, preferredModel: string, payload: object) {
+async function requestGeminiWithFallback(apiKey: string, preferredModel: string, payload: any) {
   const modelsToTry = Array.from(new Set([preferredModel.trim(), 'gemini-3.5-flash-lite', 'gemini-3-flash-preview']));
   let lastError = 'Error desconocido en Gemini';
 
@@ -651,32 +651,54 @@ ${recentFreeNotes}`;
     setAiCandidates([]);
     try {
       const prompt = `Eres un director de scouting internacional de élite con conocimiento enciclopédico de fútbol profesional, Primera y Segunda División, ligas emergentes y fútbol base/sub-21.
-El entrenador busca jugadores REALES que encajen con esta petición: "${aiScoutQuery}".
+El entrenador ha escrito esta búsqueda en el Radar IA: "${aiScoutQuery}".
 
-Propón 4 futbolistas REALES y contrastados.
-Devuelve ÚNICAMENTE un JSON válido con un array de 4 objetos con esta estructura exacta:
+REGLAS OBLIGATORIAS DE BÚSQUEDA:
+1. Si la búsqueda menciona un apellido, apodo, nombre corto o jugador concreto (por ejemplo "mbappe" -> Kylian Mbappé, "pedri" -> Pedri González, "yamal" -> Lamine Yamal, "vini" -> Vinícius Júnior, "bellingham" -> Jude Bellingham, etc.), el PRIMER elemento del array DEBE SER OBLIGATORIAMENTE ese jugador exacto con su club actual actualizado, y los otros 3 deben ser jugadores reales de perfil táctico similar o compañeros relacionados.
+2. Si la búsqueda es por perfil, posición o plantilla (por ejemplo "pivotes posicionales sub-23" o "plantilla del Real Madrid"), devuelve 4 futbolistas reales que encajen directamente.
+3. Usa el nombre futbolístico más reconocido del jugador (ej. "Kylian Mbappé" en lugar de nombres burocráticos largos).
+4. Devuelve ÚNICAMENTE un array JSON válido (sin markdown ni texto fuera del JSON) con entre 1 y 4 objetos con esta estructura exacta:
 [
   {
-    "name": "Nombre completo real del jugador",
-    "club": "Club y liga",
-    "age": "Edad o generación (ej. 21 años / 2005)",
-    "foot": "Diestro" | "Zurdo" | "Ambidiestro",
-    "role": "Rol táctico específico (ej. Pivote organizador / Carrilero largo)",
-    "tecnica": 1-10,
-    "tactica": 1-10,
-    "fisico": 1-10,
-    "defensa": 1-10,
-    "mental": 1-10,
+    "name": "Nombre futbolístico real (ej. Kylian Mbappé)",
+    "club": "Club actual y liga",
+    "age": "Edad actual (ej. 27 años)",
+    "foot": "Diestro",
+    "role": "Rol táctico específico (ej. Delantero móvil / Extremo izquierdo)",
+    "tecnica": 9,
+    "tactica": 8,
+    "fisico": 10,
+    "defensa": 4,
+    "mental": 9,
     "report": "Análisis táctico real de su juego: cómo se perfila, qué ventajas genera con balón, comportamiento sin balón y por qué encaja en lo pedido."
   }
 ]`;
 
       const { data } = await requestGeminiWithFallback(geminiKey, aiModel, {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.6 }
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0.4 }
       });
 
-      const parsed = JSON.parse(data.candidates[0].content.parts[0].text);
+      const rawText = data?.candidates?.[0]?.content?.parts
+        ?.map((p: any) => p.text || '')
+        .join('')
+        .trim();
+
+      if (!rawText) {
+        throw new Error('No se recibieron resultados del Radar IA.');
+      }
+
+      // Limpia posibles bloques ```json ... ``` si el modelo los incluye al usar Google Search
+      const cleanedJson = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const jsonMatch = cleanedJson.match(/\[[\s\S]*\]/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleanedJson);
+
       if (Array.isArray(parsed)) {
         setAiCandidates(parsed);
       }
@@ -1643,7 +1665,7 @@ ${rawScoutPaste}`;
               <div>
                 <h3 className="text-xs font-bold text-sky-400 uppercase">🔭 Buscador de Jugadores Reales con IA</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Pide jugadores de cualquier liga, equipo o perfil y guárdalos directamente en su carpeta correspondiente.
+                  Busca por apellido, apodo (ej. &quot;mbappe&quot;, &quot;pedri&quot;), equipo o perfil táctico y archívalos en su carpeta.
                 </p>
               </div>
 
@@ -1651,7 +1673,13 @@ ${rawScoutPaste}`;
                 rows={2}
                 value={aiScoutQuery}
                 onChange={(e) => setAiScoutQuery(e.target.value)}
-                placeholder="Ej. 4 jugadores clave o promesas de la plantilla del Real Madrid / Real Sociedad..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    searchRealPlayersWithAi();
+                  }
+                }}
+                placeholder="Ej. mbappe / 4 jugadores clave del Real Madrid / pivotes sub-21..."
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white"
               />
 
@@ -1698,7 +1726,7 @@ ${rawScoutPaste}`;
                 disabled={aiScoutLoading}
                 className="w-full py-2.5 rounded-xl bg-sky-400 text-slate-950 font-bold text-xs"
               >
-                {aiScoutLoading ? 'Analizando mercado...' : 'Buscar Jugadores Reales'}
+                {aiScoutLoading ? 'Buscando en tiempo real...' : 'Buscar Jugadores Reales'}
               </button>
 
               {aiCandidates.length > 0 && (
